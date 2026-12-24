@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+- Serialize macOS release jobs and create the GitHub Release once so both Mac targets and SHA256SUMS can finish
+
 ## [0.1.0] - 2026-12-24
 
 - Tauri 2 desktop app for Mac and Windows

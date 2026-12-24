@@ -8,24 +8,81 @@ on:
 permissions:
   contents: write
 
+# Never cancel an in-flight release: a killed Mac upload leaves the GitHub
+# Release missing artifacts and SHA256SUMS.txt.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
-          - platform: windows-latest
-            args: ""
-    runs-on: ${{ matrix.platform }}
+  # Create or reuse one release before any matrix-style upload. Parallel
+  # tauri-action jobs that each look up/create by tag can split assets.
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate \
+            --jq "[.[] | select(.tag_name==\"${tag}\")] | .[0].id // empty")
+          if [ -z "$id" ]; then
+            id=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$tag" \
+              -f name="Home Network Dashboard ${tag}" \
+              -f body="$(cat <<'EOF'
+          Mac and Windows builds. Unsigned when signing secrets are absent.
+          Verify SHA256SUMS.txt on the release.
+          Live Huawei login was not run in CI. Destinations stay Unsupported unless the firmware exposes conntrack, DNS, or a session table.
+          EOF
+          )" \
+              -F draft=false \
+              -F prerelease=false \
+              --jq .id)
+          fi
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          tagName: ${{ github.ref_name }}
+          releaseName: Home Network Dashboard ${{ github.ref_name }}
+          releaseDraft: false
+          prerelease: false
+
+  # Both Mac targets share the scarce macos-latest (Apple Silicon) pool.
+  # Run them one after another so they do not contend for a runner.
+  macos-aarch64:
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: aarch64-apple-darwin
       - uses: pnpm/action-setup@v4
         with:
           version: 11
@@ -43,31 +100,59 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
           tagName: ${{ github.ref_name }}
           releaseName: Home Network Dashboard ${{ github.ref_name }}
-          releaseBody: |
-            Mac and Windows builds. Unsigned when signing secrets are absent.
-            Verify SHA256SUMS.txt on the release.
-            Live Huawei login was not run in CI. Destinations stay Unsupported unless the firmware exposes conntrack, DNS, or a session table.
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }}
+          args: --target aarch64-apple-darwin
+
+  macos-x86_64:
+    needs: [prepare, macos-aarch64]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          tagName: ${{ github.ref_name }}
+          releaseName: Home Network Dashboard ${{ github.ref_name }}
+          releaseDraft: false
+          prerelease: false
+          args: --target x86_64-apple-darwin
 
   checksums:
-    needs: build
+    needs: [windows, macos-aarch64, macos-x86_64]
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Attach SHA256SUMS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPLOAD_SHA256SUMS: "1"
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          mkdir -p dist
-          gh release download "$tag" --dir dist --repo "$GITHUB_REPOSITORY"
-          (cd dist && shasum -a 256 * | grep -v SHA256SUMS.txt > SHA256SUMS.txt)
-          gh release upload "$tag" dist/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          chmod +x scripts/write-sha256sums.sh
+          scripts/write-sha256sums.sh "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY}"

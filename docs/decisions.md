@@ -14,3 +14,4 @@ One row per decision. Newer rows win if they conflict.
 | 2026-12-24 | First adapter is Huawei; OpenWrt ubus is the second adapter | Keep the home modem, and avoid locking the app to one vendor |
 | 2026-12-24 | Destinations require conntrack, DNS, or a session table | Do not scrape the local machine or invent website lists |
 | 2026-12-24 | Unsigned Releases are allowed when signing certs are absent | Ship artifacts plus SHA256 rather than blocking the first release |
+| 2026-12-25 | Release workflow creates one GitHub Release, then builds Windows and Mac sequentially for Mac targets | Two macos-latest jobs contended for runners and were cancelled before SHA256SUMS |
