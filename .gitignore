@@ -1,0 +1,42 @@
+# Local JS prototype (not published)
+local-connector.js
+outputs/
+start-dashboard.ps1
+start-dashboard.bat
+action-log.json
+protected-devices.json
+work/
+README-LOCAL-CONNECTOR.md
+TEST-PLAN.md
+docs/dashboard-ux-accessibility-spec.md
+docs/integration-layer-api-adapter.md
+
+# Rust (when the rewrite lands)
+target/
+**/*.rs.bk
+
+# Secrets and local env
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.p12
+*.key
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.log
+tmp/
+
+# Machine-local agent kits (shared rules live in AGENTS.md)
+.cursor/
+.claude/settings.local.json
+.omc/
+.serena/
+.codex/
+CLAUDE.local.md
