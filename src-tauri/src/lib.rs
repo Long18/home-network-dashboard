@@ -369,14 +369,20 @@ async fn logout(state: State<'_, AppState>) -> Result<Snapshot, String> {
             o.logout().await;
             Backend::OpenWrt(o)
         }
-        Backend::Mock(mut m) => {
-            m.authenticated = false;
-            m.username = None;
-            Backend::Mock(m)
-        }
+        Backend::Mock(_) => Backend::None,
         Backend::None => Backend::None,
     };
     let mut inner = state.inner.lock().await;
+    if matches!(backend, Backend::None) {
+        inner.router = RouterInfo {
+            reachable: false,
+            provider: "unknown".into(),
+            model: None,
+            version: None,
+            url: inner.store.router_url.clone(),
+        };
+        inner.capabilities = Capabilities::unknown();
+    }
     inner.backend = backend;
     inner.store.push_log("logout", "session", true, "");
     persist(&inner);

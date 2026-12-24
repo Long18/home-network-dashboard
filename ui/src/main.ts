@@ -180,6 +180,11 @@ function render() {
   });
   document.querySelector("#logout")!.addEventListener("click", async () => {
     await invoke("logout");
+    try {
+      await invoke("detect_router", { demo: null });
+    } catch (e) {
+      error = parseErr(e);
+    }
     await refreshSnap();
     render();
   });

@@ -128,7 +128,8 @@ pub fn local_macs() -> Vec<String> {
     let mut macs = Vec::new();
     #[cfg(target_os = "macos")]
     {
-        if let Ok(out) = std::process::Command::new("ifconfig").output() {
+        // GUI apps often start without /sbin on PATH, so ifconfig must be absolute.
+        if let Ok(out) = std::process::Command::new("/sbin/ifconfig").output() {
             let text = String::from_utf8_lossy(&out.stdout);
             for line in text.lines() {
                 let line = line.trim();
