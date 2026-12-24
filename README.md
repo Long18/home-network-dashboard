@@ -1,31 +1,44 @@
 # Home Network Dashboard
 
-Local app to inspect and manage a home modem from Mac and Windows. Latest builds will ship on [GitHub Releases](https://github.com/Long18/home-network-dashboard/releases). There is no release yet.
+Local Mac and Windows app for a home modem or OpenWrt router. Latest builds ship on [GitHub Releases](https://github.com/Long18/home-network-dashboard/releases).
 
-## Status
+## What it does
 
-This repository is an open-source scaffold. The current local prototype is a Node connector plus a browser dashboard; it stays off GitHub. The next product is a Rust rewrite for Mac and Windows. Desktop UI (Tauri, native GUI, or CLI) is not chosen yet.
+- Detect Huawei or OpenWrt on the LAN
+- List devices, with local nicknames
+- Block or unblock by MAC on Huawei denylist firmware, with confirmation and read-back
+- Temporarily disconnect a device when the firmware exposes kick
+- Protect the machine running the app from kick or block
+- Read WAN traffic from counters
+- Show destinations only when the adapter can read conntrack, DNS, or a session table
+- Apply Huawei QoS DSCP marking when the firmware exposes it
+- OpenWrt: DHCP, wireless, firewall, and port forward when ubus can read them
 
-## What it is for
-
-- See devices on the home network
-- Block or unblock a device by MAC, with confirmation
-- Temporarily disconnect a device when the firmware supports it
-- Protect the machine that runs the app from kick or block
-- Read WAN traffic from modem counters
-- Apply QoS DSCP marking when the firmware exposes it
-
-Firmware limits stay honest: DSCP is not a per-device Mbps cap. The app must not invent numbers the modem does not provide.
+Unsupported capabilities stay labeled Unsupported. DSCP is not a per-device Mbps cap. The app does not invent numbers the router does not provide.
 
 ## Download
 
-Until the first Rust release, there is nothing to install from this repo. Watch Releases for Mac and Windows artifacts.
+Install from GitHub Releases. Builds are unsigned unless signing secrets are present in CI. Check `SHA256SUMS.txt`.
+
+macOS may require right-click → Open for an unsigned app. Windows SmartScreen may warn on an unsigned installer.
 
 ## Develop
 
-Rust is not in the tree yet. After the rewrite, this section will list `cargo` commands.
+```bash
+pnpm install
+pnpm tauri dev
+```
 
-Do not commit modem passwords, cookies, MAC addresses, or the local prototype files listed in `.gitignore`.
+```bash
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+pnpm tauri build
+```
+
+Demo mode on the login screen uses redacted fixtures and does not talk to a modem.
+
+Do not commit modem passwords, cookies, or real device inventories. Session credentials stay in memory.
 
 ## Docs
 

@@ -28,6 +28,10 @@ jobs:
             docs/product.md
             docs/decisions.md
             .gitignore
+            package.json
+            src-tauri/Cargo.toml
+            src-tauri/tauri.conf.json
+            ui/index.html
           )
           missing=0
           for f in "${files[@]}"; do

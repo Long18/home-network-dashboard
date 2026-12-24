@@ -10,3 +10,7 @@ One row per decision. Newer rows win if they conflict.
 | 2026-12-24 | JS prototype stays gitignored and unpublished | Prototype has machine-specific identifiers and unsafe credential storage |
 | 2026-12-24 | Desktop UI stack is undecided (Tauri, native GUI, or CLI) | Owner deferred the choice |
 | 2026-12-24 | First GitHub push is docs and OSS hygiene only | Avoid publishing the prototype; keep history clean for the rewrite |
+| 2026-12-24 | Desktop stack is Tauri 2 with a Rust backend and Vite UI | Owner chose Tauri for Mac and Windows |
+| 2026-12-24 | First adapter is Huawei; OpenWrt ubus is the second adapter | Keep the home modem, and avoid locking the app to one vendor |
+| 2026-12-24 | Destinations require conntrack, DNS, or a session table | Do not scrape the local machine or invent website lists |
+| 2026-12-24 | Unsigned Releases are allowed when signing certs are absent | Ship artifacts plus SHA256 rather than blocking the first release |

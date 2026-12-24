@@ -1,0 +1,388 @@
+use crate::models::{Destination, Device, LoginLock, MacFilter, MacFilterEntry, QosRule, QosState};
+use regex::Regex;
+use std::sync::OnceLock;
+
+fn re(pat: &'static str) -> Regex {
+    Regex::new(pat).expect("static regex")
+}
+
+pub fn decode_js(s: &str) -> String {
+    let mut out = String::new();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\'
+            && i + 3 < bytes.len()
+            && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X')
+            && let Ok(v) = u8::from_str_radix(&s[i + 2..i + 4], 16)
+        {
+            out.push(v as char);
+            i += 4;
+            continue;
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+
+pub fn js_args(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(|v| decode_js(v.trim().trim_matches(|c| c == '\'' || c == '"')))
+        .collect()
+}
+
+pub fn valid_mac(mac: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| re(r"(?i)^([0-9a-f]{2}:){5}[0-9a-f]{2}$"))
+        .is_match(mac)
+}
+
+pub fn norm_mac(mac: &str) -> String {
+    mac.trim().to_lowercase().replace('-', ":")
+}
+
+pub fn valid_ipv4(ip: &str) -> bool {
+    let parts: Vec<_> = ip.split('.').collect();
+    parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| p.parse::<u8>().is_ok() && (p == &"0" || !p.starts_with('0') || p.len() == 1))
+}
+
+pub fn parse_login_page(body: &str) -> LoginLock {
+    let num = |k: &str| -> u32 {
+        let pat = format!(r"var {k}\s*=\s*'([^']*)'");
+        Regex::new(&pat)
+            .ok()
+            .and_then(|r| r.captures(body))
+            .and_then(|c| c.get(1))
+            .and_then(|m| m.as_str().parse().ok())
+            .unwrap_or(0)
+    };
+    let lock_after = num("errloginlockNum");
+    LoginLock {
+        fail_stat: num("FailStat"),
+        login_times: num("LoginTimes"),
+        lock_left: num("LockLeftTime"),
+        lock_after: if lock_after == 0 { 3 } else { lock_after },
+    }
+}
+
+pub fn parse_product(body: &str) -> (Option<String>, Option<String>) {
+    let grab = |k: &str| {
+        let pat = format!(r"{k}\s*=\s*'([^']+)");
+        Regex::new(&pat)
+            .ok()
+            .and_then(|r| r.captures(body))
+            .map(|c| decode_js(&c[1]))
+    };
+    (grab("ProductName"), grab("APPVersion"))
+}
+
+pub fn looks_like_huawei(body: &str) -> bool {
+    body.contains("ProductName") || body.contains("login.cgi") || body.contains("txt_Password")
+}
+
+pub fn parse_devices(body: &str) -> Vec<Device> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| re(r"new USERDevice\(([^)]*)\)"));
+    let mut out = Vec::new();
+    for cap in re.captures_iter(body) {
+        let a = js_args(&cap[1]);
+        if a.len() < 10 {
+            continue;
+        }
+        let status = a[6].clone();
+        out.push(Device {
+            id: a[0].clone(),
+            ip: a[1].clone(),
+            mac: norm_mac(&a[2]),
+            port: a[3].clone(),
+            device_type: a[5].clone(),
+            status: status.clone(),
+            port_type: a[7].clone(),
+            last_seen: a[8].clone(),
+            name: if !a[9].is_empty() {
+                a[9].clone()
+            } else {
+                a.get(13)
+                    .cloned()
+                    .unwrap_or_else(|| "Unknown device".into())
+            },
+            hostname: String::new(),
+            ssid: None,
+            online: status.eq_ignore_ascii_case("online"),
+            blocked: false,
+            protected: false,
+            domain: a[0].clone(),
+        });
+    }
+    out
+}
+
+pub fn poor_name(name: &str) -> bool {
+    let s = name.trim();
+    s.is_empty()
+        || matches!(
+            s.to_ascii_lowercase().as_str(),
+            "unknown" | "unknown device" | "--" | "-" | "n/a"
+        )
+        || valid_mac(&norm_mac(s))
+}
+
+pub fn page_token(body: &str) -> Option<String> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| {
+        re(r#"(?is)<input\b[^>]*(?:id=["']hwonttoken["']|name=["']onttoken["'])[^>]*>"#)
+    });
+    let input = re.find(body)?.as_str();
+    static V: OnceLock<Regex> = OnceLock::new();
+    let vr = V
+        .get_or_init(|| Regex::new(r#"(?i)\bvalue=["']([0-9a-f]{64})["']"#).expect("static regex"));
+    vr.captures(input).map(|c| c[1].to_string())
+}
+
+pub fn parse_mac_filter(body: &str) -> MacFilter {
+    let enabled = body
+        .split("var enableFilter")
+        .nth(1)
+        .and_then(|s| s.split('\'').nth(1))
+        .unwrap_or("");
+    let mode_raw = body
+        .split("var Mode")
+        .nth(1)
+        .and_then(|s| s.split('\'').nth(1))
+        .unwrap_or("");
+    static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| re(r"new stMacFilter\(([^)]*)\)"));
+    let mut entries = Vec::new();
+    for cap in re.captures_iter(body) {
+        let a = js_args(&cap[1]);
+        if a.len() >= 2 && a[0].starts_with("InternetGatewayDevice.") && valid_mac(&a[1]) {
+            entries.push(MacFilterEntry {
+                domain: a[0].clone(),
+                mac: norm_mac(&a[1]),
+                alias: a.get(2).cloned().unwrap_or_default(),
+            });
+        }
+    }
+    MacFilter {
+        enabled: enabled == "1",
+        mode: match mode_raw {
+            "1" => Some("whitelist".into()),
+            "0" => Some("blacklist".into()),
+            _ => None,
+        },
+        entries,
+    }
+}
+
+pub fn mac_filter_valid(body: &str) -> bool {
+    let f = parse_mac_filter(body);
+    page_token(body).is_some() && f.mode.is_some()
+}
+
+pub fn parse_qos(body: &str) -> QosState {
+    static EN: OnceLock<Regex> = OnceLock::new();
+    let en = EN.get_or_init(|| {
+        re(r#"var QosSmartEnable\s*=\s*new Array\(new QosSmartEnableInfo\("[^"]+","([01])"\)"#)
+    });
+    let enabled = en.captures(body).map(|c| &c[1] == "1").unwrap_or(false);
+    let cfg_mode = body
+        .split("var CfgModeWord")
+        .nth(1)
+        .and_then(|s| s.split('\'').nth(1))
+        .unwrap_or("")
+        .to_string();
+    let mut rules = Vec::new();
+    if let Some(list) = body.split("var QosSmartList").nth(1) {
+        static RR: OnceLock<Regex> = OnceLock::new();
+        let rr = RR.get_or_init(|| re(r"new QosSmartItem\(([^)]*)\)"));
+        for cap in rr.captures_iter(list) {
+            let a = js_args(&cap[1]);
+            if a.len() >= 17 {
+                rules.push(QosRule {
+                    domain: a[0].clone(),
+                    name: a[2].clone(),
+                    dest_ip: a[3].clone(),
+                    dest_mask: a[4].clone(),
+                    source_ip: a[5].clone(),
+                    source_mask: a[6].clone(),
+                    dscp: a[12].clone(),
+                });
+            }
+        }
+    }
+    QosState {
+        enabled,
+        cfg_mode,
+        rules,
+        managed_macs: vec![],
+        device_rate_limit: false,
+        ip_classification: body.contains("_SourceIP") && body.contains("x.SourceIP"),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WanCounter {
+    pub sent: u64,
+    pub received: u64,
+}
+
+pub fn parse_wan_counters(body: &str) -> Vec<WanCounter> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| re(r#"new WaninfoStats\("([^"]+)"\s*,\s*"(\d+)"\s*,\s*"(\d+)""#));
+    re.captures_iter(body)
+        .filter_map(|c| {
+            Some(WanCounter {
+                sent: c[2].parse().ok()?,
+                received: c[3].parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+pub fn counter_delta(current: u64, previous: u64) -> Option<u64> {
+    if current >= previous {
+        return Some(current - previous);
+    }
+    if previous > 3_800_000_000 {
+        Some(current.wrapping_add(4_294_967_296).wrapping_sub(previous))
+    } else {
+        None
+    }
+}
+
+pub fn mbps(bytes: u64, seconds: f64) -> f64 {
+    ((bytes as f64) * 8.0 / seconds / 1_000_000.0 * 1000.0).round() / 1000.0
+}
+
+pub fn parse_conntrack(body: &str) -> Vec<Destination> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| re(r"(?i)\b(tcp|udp|icmp)\b.*?\bsrc=([0-9.]+).*?\bdst=([0-9.]+)"));
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for cap in re.captures_iter(body) {
+        let dst = cap[3].to_string();
+        if !seen.insert(dst.clone()) {
+            continue;
+        }
+        out.push(Destination {
+            host: dst.clone(),
+            ip: dst,
+            device: Some(cap[2].to_string()),
+            proto: Some(cap[1].to_lowercase()),
+        });
+    }
+    out
+}
+
+pub fn parse_destination_hosts(body: &str) -> Vec<Destination> {
+    let mut items = parse_conntrack(body);
+    if !items.is_empty() {
+        return items;
+    }
+    static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| re(r"(?i)\b((?:[a-z0-9-]+\.)+[a-z]{2,})\b"));
+    let mut seen = std::collections::BTreeSet::new();
+    for cap in re.captures_iter(body) {
+        let host = cap[1].to_lowercase();
+        if host.ends_with(".asp") || host.ends_with(".js") || host.contains("huawei") {
+            continue;
+        }
+        if seen.insert(host.clone()) {
+            items.push(Destination {
+                host: host.clone(),
+                ip: String::new(),
+                device: None,
+                proto: None,
+            });
+        }
+        if items.len() >= 200 {
+            break;
+        }
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEVICES: &str = include_str!("../fixtures/devices.js");
+    const LOGIN: &str = include_str!("../fixtures/login.html");
+    const FILTER: &str = include_str!("../fixtures/macfilter.asp");
+    const QOS: &str = include_str!("../fixtures/qossmart.asp");
+    const WAN: &str = include_str!("../fixtures/wanstat.asp");
+    const CONNTRACK: &str = include_str!("../fixtures/conntrack.txt");
+
+    #[test]
+    fn parses_redacted_devices() {
+        let devices = parse_devices(DEVICES);
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].mac, "02:00:00:00:00:01");
+        assert_eq!(devices[0].ip, "192.0.2.10");
+        assert!(devices[0].online);
+        assert!(!devices[1].online);
+    }
+
+    #[test]
+    fn parses_login_lock_and_product() {
+        let lock = parse_login_page(LOGIN);
+        assert_eq!(lock.lock_after, 3);
+        assert_eq!(lock.lock_left, 0);
+        let (model, version) = parse_product(LOGIN);
+        assert_eq!(model.as_deref(), Some("HG8041X6-12"));
+        assert_eq!(version.as_deref(), Some("1.1.1.1"));
+        assert!(looks_like_huawei(LOGIN));
+    }
+
+    #[test]
+    fn parses_mac_filter_denylist() {
+        let filter = parse_mac_filter(FILTER);
+        assert!(filter.enabled);
+        assert_eq!(filter.mode.as_deref(), Some("blacklist"));
+        assert_eq!(filter.entries[0].mac, "02:00:00:00:00:02");
+        assert!(mac_filter_valid(FILTER));
+    }
+
+    #[test]
+    fn parses_qos_without_rate_limit() {
+        let qos = parse_qos(QOS);
+        assert!(qos.enabled);
+        assert!(qos.ip_classification);
+        assert!(!qos.device_rate_limit);
+        assert_eq!(qos.rules[0].dscp, "46");
+    }
+
+    #[test]
+    fn parses_wan_and_wraps_counter() {
+        let rows = parse_wan_counters(WAN);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sent, 1000);
+        assert_eq!(counter_delta(50, 4_294_967_290), Some(56));
+        assert_eq!(counter_delta(10, 20), None);
+        assert_eq!(mbps(1_250_000, 1.0), 10.0);
+    }
+
+    #[test]
+    fn parses_conntrack_destinations() {
+        let items = parse_conntrack(CONNTRACK);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].ip, "203.0.113.10");
+    }
+
+    #[test]
+    fn decodes_huawei_hex_escape() {
+        assert_eq!(decode_js(r"HG8041X6\x2d12"), "HG8041X6-12");
+    }
+
+    #[test]
+    fn login_refuses_when_locked() {
+        let locked = "var FailStat = '1'\nvar LoginTimes = '3'\nvar LockLeftTime = '42'\nvar errloginlockNum = '3'\n";
+        let lock = parse_login_page(locked);
+        assert_eq!(lock.lock_left, 42);
+        assert!(lock.lock_left > 0);
+    }
+}

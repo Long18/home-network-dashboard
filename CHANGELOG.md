@@ -3,8 +3,15 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project will use [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once releases start.
+and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- Public repository scaffold. No Mac or Windows build yet.
+## [0.1.0] - 2026-12-24
+
+- Tauri 2 desktop app for Mac and Windows
+- Huawei and OpenWrt adapters with capability degrade
+- Device list, MAC block, kick, WAN traffic, QoS DSCP where the firmware allows it
+- Destinations only when conntrack, DNS, or a session table is readable
+- In-app update check against GitHub Releases
+- GitHub Actions CI and tagged Mac/Windows release workflow

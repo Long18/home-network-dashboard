@@ -4,18 +4,20 @@ Guidance for coding agents in this repository. `CLAUDE.md` is a symlink to this 
 
 ## Status
 
-Public OSS scaffold. Product rewrite in Rust for Mac and Windows is not started. Desktop UI is undecided. Latest user-facing builds will come from GitHub Releases.
+Public MIT app: Tauri 2 + Rust backend, Vite/TypeScript UI in `ui/`. Mac and Windows builds ship on GitHub Releases.
 
-A local JS prototype may exist on the owner's machine. It is gitignored. Do not commit it, quote secrets from it, or treat it as the shipping app.
+Adapters: Huawei (HG8041X6-class ASP firmware) and OpenWrt ubus. Unknown devices show Unsupported. Do not fake metrics.
 
 ## Commands
 
-There is no Rust crate yet. Until `Cargo.toml` exists:
+- `pnpm install`
+- `pnpm tauri dev`
+- `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`
+- `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`
+- `cargo test --manifest-path src-tauri/Cargo.toml`
+- `pnpm tauri build`
 
-- Docs check: required files listed in `.github/workflows/docs.yml` must exist
-- Do not invent `cargo` commands
-
-When the rewrite lands, replace this section with the real `cargo fmt`, `cargo clippy`, and `cargo test` commands, and run those as the definition of done.
+Definition of done for code: fmt, clippy `-D warnings`, and `cargo test`.
 
 ## Do not touch without explicit approval
 
@@ -24,14 +26,14 @@ When the rewrite lands, replace this section with the real `cargo fmt`, `cargo c
 | Modem credentials, cookies, session tokens | Secret. Memory only. Never write to disk or logs |
 | Router mutations (block, kick, QoS writes) | Can drop household devices off the network |
 | Code signing keys, notarization secrets, GitHub release tokens | Supply-chain / distribution |
-| Publishing the gitignored prototype | Contains local machine identifiers and unsafe credential storage |
 | Cutting a GitHub Release | Owner action after a real Mac/Windows build exists |
 
 ## Validation
 
 - Docs-only change: required OSS files exist; no secrets in the diff
-- After Rust lands: scoped `cargo test` for the crate you touched; full `clippy`/`fmt` before claiming done
+- Code change: scoped `cargo test` for the crate you touched; full clippy/fmt before claiming done
 - Never weaken or skip a failing test to make a gate pass
+- Parser fixtures in `src-tauri/fixtures/` must stay redacted
 
 ## Git
 
@@ -39,5 +41,5 @@ Do not commit, push, amend, or skip hooks unless the owner explicitly asks.
 
 - Conventional Commits: `type(scope): description`
 - Stage named paths. Never `git add -A` at the root
-- Never commit `.cursor/`, prototype files, `.env`, or runtime logs
+- Never commit `.cursor/`, `.env`, `node_modules/`, `target/`, or runtime logs
 - No Co-Authored-By or sign-off trailers on this personal repo

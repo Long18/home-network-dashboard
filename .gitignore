@@ -1,18 +1,11 @@
-# Local JS prototype (not published)
-local-connector.js
-outputs/
-start-dashboard.ps1
-start-dashboard.bat
-action-log.json
-protected-devices.json
-work/
-README-LOCAL-CONNECTOR.md
-TEST-PLAN.md
-docs/dashboard-ux-accessibility-spec.md
-docs/integration-layer-api-adapter.md
+# Frontend
+node_modules/
+dist/
+ui/dist/
 
-# Rust (when the rewrite lands)
+# Rust
 target/
+src-tauri/target/
 **/*.rs.bk
 
 # Secrets and local env

@@ -1,47 +1,46 @@
 # Product notes
 
-Facts learned from the local prototype against a Huawei HG8041X6-12 (Viettel firmware). The rewrite may support more models later. Capability is detected at runtime, not assumed from the model name.
+Local Mac and Windows dashboard for the person who administers the home network. Latest builds come from GitHub Releases.
 
-## Goal
-
-A local Mac and Windows app for the person who administers the home modem. Latest builds come from GitHub Releases.
+Capability is detected at runtime, not assumed from the model name.
 
 ## Session
 
-- Talk to the modem over HTTPS on the LAN
-- Log in with the owner's modem account
-- Keep the session cookie in memory
-- The firmware locks login after a small number of failed attempts (observed: 3). The app must surface remaining lock time and must not retry encodings that count as extra failures
-- Bind any local helper to loopback
+- Talk to the router over the LAN only
+- Log in with the owner's router account
+- Keep the session cookie or ubus token in memory
+- Huawei firmware locks login after a small number of failed attempts (observed: 3). Surface remaining lock time. Post the password once as base64. Do not retry other encodings
+- UI never stores the password
 
 ## Reads
 
 - Device list: name, IP, MAC, port type, online/offline
-- MAC filter state: enabled flag, allowlist vs denylist, current entries
-- QoS state and existing classification rules
+- Huawei MAC filter: enabled flag, allowlist vs denylist, current entries
+- Huawei QoS state and classification rules
 - WAN byte counters, sampled over time to estimate upload/download Mbps
-- Per-device rate from the modem is not usable on the observed firmware. Do not show fake rates
+- Destinations only from conntrack, DNS, or a session table the adapter can read
+- Per-device rate from Huawei firmware is not usable. Do not show fake rates
 
 ## Writes
 
-Every mutation needs confirmation, then a read-back of modem state.
+Every mutation needs confirmation, then a read-back of router state.
 
-- Block / unblock by MAC when the filter is in denylist mode
+- Block / unblock by MAC when Huawei filter is in denylist mode
 - If the filter is in allowlist mode, refuse the change. Do not flip the modem to denylist
 - Kick is a temporary disconnect, not a MAC block. If the firmware has no kick operation, say so
-- Protect the administering machine from kick or block. Protection list is local config, not a hardcoded address in source
-- QoS: observed firmware can classify by IP and remark DSCP. It does not offer a per-MAC Mbps limit. DSCP does not guarantee higher throughput
-- Devices on DHCP can change IP. A QoS rule tied to IP needs a reservation to stay attached to the same device
+- Protect the administering machine from kick or block. Protection uses local interface MACs plus a local list, not a hardcoded address in source
+- Huawei QoS: classify by IP and remark DSCP when exposed. DSCP does not guarantee higher throughput
 - Only delete QoS rules this app created in the current session, unless the owner explicitly manages a named rule
 
-## Out of scope until proven on firmware
+## Adapters
 
-- Guest isolation
-- Per-device bandwidth caps
-- Cloud accounts, telemetry, remote admin
+- Huawei HG8041X6-class firmware
+- OpenWrt ubus
+- Anything else: Unsupported screen, no fake numbers
 
-## UX constraints carried forward
+## UX
 
+- Sidebar navigation, light/dark/auto
 - Destructive actions need a clear confirm
 - Status is text, not color alone
 - Empty, error, and unsupported-capability states are visible
