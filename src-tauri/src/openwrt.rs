@@ -1,7 +1,7 @@
 use crate::error::{AppError, AppResult};
 use crate::lan::{LanClient, join_url};
 use crate::models::*;
-use crate::parse::{norm_mac, parse_conntrack, valid_mac};
+use crate::parse::{norm_mac, parse_conntrack, valid_mac, wan_sample};
 use serde_json::{Value, json};
 
 pub struct OpenWrtState {
@@ -10,6 +10,7 @@ pub struct OpenWrtState {
     pub token: Option<String>,
     pub username: Option<String>,
     pub capabilities: Capabilities,
+    pub traffic: Option<(String, u128, u64, u64)>,
 }
 
 impl OpenWrtState {
@@ -20,6 +21,7 @@ impl OpenWrtState {
             token: None,
             username: None,
             capabilities: Capabilities::openwrt_base(),
+            traffic: None,
         })
     }
 
@@ -121,6 +123,7 @@ impl OpenWrtState {
         self.token = None;
         self.username = None;
         self.capabilities = Capabilities::openwrt_base();
+        self.traffic = None;
     }
 
     async fn refresh_caps(&mut self) {
@@ -283,7 +286,7 @@ impl OpenWrtState {
         Ok(devices)
     }
 
-    pub async fn traffic(&self) -> AppResult<TrafficSample> {
+    pub async fn traffic(&mut self) -> AppResult<TrafficSample> {
         let dump = self.ubus("network.interface", "dump", json!({})).await?;
         let mut sent = 0u64;
         let mut received = 0u64;
@@ -310,37 +313,31 @@ impl OpenWrtState {
                 }
             }
         }
-        Ok(TrafficSample {
-            kind: "OpenWrt WAN".into(),
-            upload_mbps: None,
-            download_mbps: None,
-            warmup: true,
-            window_seconds: None,
-            sent,
-            received,
-        })
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let sample = wan_sample("OpenWrt WAN", sent, received, now, self.traffic.as_ref());
+        self.traffic = Some(("OpenWrt WAN".into(), now, sent, received));
+        Ok(sample)
     }
 
     pub async fn destinations(&self) -> Destinations {
         if let Ok(file) = self
             .ubus("file", "read", json!({"path": "/proc/net/nf_conntrack"}))
             .await
-        {
-            let body = file
+            && let Some(body) = file
                 .as_array()
                 .and_then(|a| a.get(1))
                 .and_then(|v| v.get("data"))
                 .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let items = parse_conntrack(body);
-            if !items.is_empty() {
-                return Destinations {
-                    capability: Cap::Available,
-                    source: Some("nf_conntrack".into()),
-                    items,
-                    message: None,
-                };
-            }
+        {
+            return Destinations {
+                capability: Cap::Available,
+                source: Some("nf_conntrack".into()),
+                items: parse_conntrack(body),
+                message: None,
+            };
         }
         Destinations {
             capability: Cap::Unsupported,

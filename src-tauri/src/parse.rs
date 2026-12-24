@@ -1,4 +1,6 @@
-use crate::models::{Destination, Device, LoginLock, MacFilter, MacFilterEntry, QosRule, QosState};
+use crate::models::{
+    Destination, Device, LoginLock, MacFilter, MacFilterEntry, QosRule, QosState, TrafficSample,
+};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -258,6 +260,48 @@ pub fn mbps(bytes: u64, seconds: f64) -> f64 {
     ((bytes as f64) * 8.0 / seconds / 1_000_000.0 * 1000.0).round() / 1000.0
 }
 
+pub fn wan_sample(
+    kind: &str,
+    sent: u64,
+    received: u64,
+    now_ms: u128,
+    prev: Option<&(String, u128, u64, u64)>,
+) -> TrafficSample {
+    let mut sample = TrafficSample {
+        kind: kind.into(),
+        upload_mbps: None,
+        download_mbps: None,
+        warmup: true,
+        window_seconds: None,
+        sent,
+        received,
+    };
+    if let Some((prev_kind, prev_at, prev_sent, prev_received)) = prev
+        && prev_kind == kind
+        && now_ms > *prev_at
+    {
+        let seconds = (now_ms - *prev_at) as f64 / 1000.0;
+        if (0.5..=60.0).contains(&seconds)
+            && let (Some(up), Some(down)) = (
+                counter_delta(sent, *prev_sent),
+                counter_delta(received, *prev_received),
+            )
+        {
+            sample.upload_mbps = Some(mbps(up, seconds));
+            sample.download_mbps = Some(mbps(down, seconds));
+            sample.window_seconds = Some((seconds * 10.0).round() / 10.0);
+            sample.warmup = false;
+        }
+    }
+    sample
+}
+
+pub fn filter_marks_blocked(filter: &MacFilter, mac: &str) -> bool {
+    filter.enabled
+        && filter.mode.as_deref() == Some("blacklist")
+        && filter.entries.iter().any(|e| e.mac == mac)
+}
+
 pub fn parse_conntrack(body: &str) -> Vec<Destination> {
     static R: OnceLock<Regex> = OnceLock::new();
     let re = R.get_or_init(|| re(r"(?i)\b(tcp|udp|icmp)\b.*?\bsrc=([0-9.]+).*?\bdst=([0-9.]+)"));
@@ -278,17 +322,73 @@ pub fn parse_conntrack(body: &str) -> Vec<Destination> {
     out
 }
 
-pub fn parse_destination_hosts(body: &str) -> Vec<Destination> {
-    let mut items = parse_conntrack(body);
-    if !items.is_empty() {
-        return items;
+pub fn destination_source(body: &str) -> Option<&'static str> {
+    if !parse_conntrack(body).is_empty() {
+        return Some("conntrack");
+    }
+    let lower = body.to_ascii_lowercase();
+    let session = lower.contains("nf_conntrack")
+        || lower.contains("natsession")
+        || lower.contains("session table")
+        || (body.contains("src=") && body.contains("dst="));
+    if session && !parse_session_destinations(body).is_empty() {
+        return Some("session");
+    }
+    let dns = lower.contains("dnsquery")
+        || lower.contains("dns_query")
+        || lower.contains("qname")
+        || (lower.contains("dns") && (lower.contains("query") || lower.contains("domain")));
+    if dns && !parse_dns_hosts(body).is_empty() {
+        return Some("dns");
+    }
+    None
+}
+
+pub fn parse_destination_source(body: &str) -> Vec<Destination> {
+    match destination_source(body) {
+        Some("conntrack") => parse_conntrack(body),
+        Some("session") => parse_session_destinations(body),
+        Some("dns") => parse_dns_hosts(body),
+        _ => vec![],
+    }
+}
+
+fn parse_session_destinations(body: &str) -> Vec<Destination> {
+    let conntrack = parse_conntrack(body);
+    if !conntrack.is_empty() {
+        return conntrack;
     }
     static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| re(r"(?i)\bsrc=([0-9.]+).*?\bdst=([0-9.]+)"));
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for cap in re.captures_iter(body) {
+        let dst = cap[2].to_string();
+        if !seen.insert(dst.clone()) {
+            continue;
+        }
+        out.push(Destination {
+            host: dst.clone(),
+            ip: dst,
+            device: Some(cap[1].to_string()),
+            proto: None,
+        });
+    }
+    out
+}
+
+fn parse_dns_hosts(body: &str) -> Vec<Destination> {
+    static R: OnceLock<Regex> = OnceLock::new();
     let re = R.get_or_init(|| re(r"(?i)\b((?:[a-z0-9-]+\.)+[a-z]{2,})\b"));
+    let mut items = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for cap in re.captures_iter(body) {
         let host = cap[1].to_lowercase();
-        if host.ends_with(".asp") || host.ends_with(".js") || host.contains("huawei") {
+        if host.ends_with(".asp")
+            || host.ends_with(".js")
+            || host.ends_with(".css")
+            || host.contains("huawei")
+        {
             continue;
         }
         if seen.insert(host.clone()) {
@@ -384,5 +484,59 @@ mod tests {
         let lock = parse_login_page(locked);
         assert_eq!(lock.lock_left, 42);
         assert!(lock.lock_left > 0);
+    }
+
+    #[test]
+    fn parses_mac_filter_allowlist() {
+        let body = "var enableFilter = '1';\nvar Mode = '1';\nnew stMacFilter('InternetGatewayDevice.X_HW_Security.MacFilter.1','02:00:00:00:00:02','lab-phone');\n<input id=\"hwonttoken\" value=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" />";
+        let filter = parse_mac_filter(body);
+        assert!(filter.enabled);
+        assert_eq!(filter.mode.as_deref(), Some("whitelist"));
+        assert!(!filter_marks_blocked(&filter, "02:00:00:00:00:02"));
+        assert!(mac_filter_valid(body));
+    }
+
+    #[test]
+    fn denylist_marks_listed_mac_blocked() {
+        let filter = parse_mac_filter(FILTER);
+        assert!(filter_marks_blocked(&filter, "02:00:00:00:00:02"));
+        assert!(!filter_marks_blocked(&filter, "02:00:00:00:00:01"));
+    }
+
+    #[test]
+    fn destinations_ignore_generic_huawei_html() {
+        let html = "<html><script>var ProductName='HG8041X6';</script><a href='waninfo.asp'>status.asp</a> example.com</html>";
+        assert!(destination_source(html).is_none());
+        assert!(parse_destination_source(html).is_empty());
+    }
+
+    #[test]
+    fn destinations_accept_conntrack_and_dns() {
+        assert_eq!(destination_source(CONNTRACK), Some("conntrack"));
+        let dns = "DNS query log\nqname example.com from 192.0.2.10\n";
+        assert_eq!(destination_source(dns), Some("dns"));
+        assert!(
+            parse_destination_source(dns)
+                .iter()
+                .any(|d| d.host == "example.com")
+        );
+    }
+
+    #[test]
+    fn wan_sample_warms_up_then_rates() {
+        let first = wan_sample("PPPoE", 1000, 2000, 1_000, None);
+        assert!(first.warmup);
+        assert!(first.download_mbps.is_none());
+        let prev = ("PPPoE".into(), 1_000, 1000, 2000);
+        let second = wan_sample(
+            "PPPoE",
+            1000 + 125_000,
+            2000 + 1_250_000,
+            2_000,
+            Some(&prev),
+        );
+        assert!(!second.warmup);
+        assert_eq!(second.upload_mbps, Some(1.0));
+        assert_eq!(second.download_mbps, Some(10.0));
     }
 }

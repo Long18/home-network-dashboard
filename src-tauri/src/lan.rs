@@ -165,3 +165,18 @@ pub fn local_macs() -> Vec<String> {
     }
     macs
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lan_urls_only() {
+        assert!(assert_lan_url("https://192.168.1.1").is_ok());
+        assert!(assert_lan_url("http://10.0.0.1").is_ok());
+        assert!(assert_lan_url("http://localhost").is_ok());
+        assert!(assert_lan_url("https://example.com").is_err());
+        assert!(assert_lan_url("https://8.8.8.8").is_err());
+        assert!(assert_lan_url("ftp://192.168.1.1").is_err());
+    }
+}

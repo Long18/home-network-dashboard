@@ -311,14 +311,7 @@ async fn login(
                     Ok(snapshot(&inner))
                 }
                 Err(err) => {
-                    if err.code == "ROUTER_LOCKED" {
-                        inner.lock = Some(LoginLock {
-                            fail_stat: 1,
-                            login_times: 3,
-                            lock_left: err.lock_left.unwrap_or(0),
-                            lock_after: 3,
-                        });
-                    }
+                    inner.lock = hw.login_lock.clone();
                     inner.store.push_log("login", &username, false, &err.code);
                     inner.backend = Backend::Huawei(hw);
                     persist(&inner);
@@ -438,7 +431,7 @@ async fn list_devices(state: State<'_, AppState>) -> Result<Vec<Device>, String>
                 .map(|mut d| {
                     d.blocked = filter
                         .as_ref()
-                        .map(|f| f.entries.iter().any(|e| e.mac == d.mac))
+                        .map(|f| crate::parse::filter_marks_blocked(f, &d.mac))
                         .unwrap_or(false);
                     d
                 })
@@ -708,11 +701,10 @@ async fn get_traffic(state: State<'_, AppState>) -> Result<TrafficSample, String
             result
         }
         Kind::OpenWrt => {
-            let inner = state.inner.lock().await;
-            match &inner.backend {
-                Backend::OpenWrt(o) => o.traffic().await.map_err(map_err),
-                _ => unreachable!(),
-            }
+            let mut ow = take_openwrt(&state).await?;
+            let result = ow.traffic().await.map_err(map_err);
+            put_openwrt(&state, ow).await;
+            result
         }
         Kind::None => Err(map_err(AppError::new("UNAUTHENTICATED", "Chưa kết nối."))),
     }
@@ -854,6 +846,32 @@ async fn get_system_log(state: State<'_, AppState>) -> Result<Vec<String>, Strin
 
 #[tauri::command]
 async fn check_internet(state: State<'_, AppState>) -> Result<TrafficSample, String> {
+    let demo = matches!(state.inner.lock().await.backend, Backend::Mock(_));
+    if !demo {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .map_err(|e| map_err(AppError::new("INTERNET_CHECK_FAILED", e.to_string())))?;
+        match client
+            .get("https://connectivitycheck.gstatic.com/generate_204")
+            .send()
+            .await
+        {
+            Ok(res) if res.status().as_u16() == 204 || res.status().is_success() => {}
+            Ok(res) => {
+                return Err(map_err(AppError::new(
+                    "INTERNET_UNREACHABLE",
+                    format!("Máy này không ra Internet (HTTP {}).", res.status()),
+                )));
+            }
+            Err(err) => {
+                return Err(map_err(AppError::new(
+                    "INTERNET_UNREACHABLE",
+                    format!("Máy này không ra Internet: {err}"),
+                )));
+            }
+        }
+    }
     get_traffic(state).await
 }
 

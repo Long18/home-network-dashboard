@@ -8,6 +8,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 - Serialize macOS release jobs and create the GitHub Release once so both Mac targets and SHA256SUMS can finish
+- Refuse Huawei allowlist writes, surface login lock time, and sample OpenWrt WAN counters after warmup
+- Show Destinations as Unsupported unless conntrack, DNS, or a session table is readable
+- Keep OpenWrt capability screens visible, including Unsupported states
+- Fall back to the GitHub Releases page when the update API returns 403
 
 ## [0.1.0] - 2026-12-24
 

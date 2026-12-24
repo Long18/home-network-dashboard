@@ -21,7 +21,7 @@ interface Snapshot {
   provider: string;
   demo: boolean;
   router: { reachable: boolean; provider: string; model?: string | null; version?: string | null; url: string };
-  lock?: { lockLeft: number; lockAfter: number } | null;
+  lock?: { lockLeft: number; lockAfter: number; loginTimes?: number; failStat?: number } | null;
   capabilities: Record<string, Cap>;
   localMacs: string[];
   protected: string[];
@@ -87,6 +87,10 @@ function capLabel(name: string) {
   return "Chưa rõ";
 }
 
+function isOpenWrt(): boolean {
+  return snap?.provider === "openwrt" || snap?.provider === "mock-openwrt";
+}
+
 function navItems(): { id: Page; label: string; show: boolean }[] {
   return [
     { id: "overview", label: "Tổng quan", show: true },
@@ -94,10 +98,10 @@ function navItems(): { id: Page; label: string; show: boolean }[] {
     { id: "devices", label: "Thiết bị", show: true },
     { id: "blocked", label: "Đã chặn", show: cap("macFilter") !== "unsupported" },
     { id: "traffic", label: "Traffic", show: true },
-    { id: "qos", label: "QoS", show: cap("qosDscp") !== "unsupported" || cap("qosSqm") === "available" },
-    { id: "wireless", label: "Wireless", show: cap("wireless") === "available" },
-    { id: "dhcp", label: "DHCP", show: cap("dhcp") === "available" },
-    { id: "firewall", label: "Firewall", show: cap("firewall") === "available" || cap("portForward") === "available" },
+    { id: "qos", label: "QoS", show: cap("qosDscp") !== "unsupported" || isOpenWrt() },
+    { id: "wireless", label: "Wireless", show: isOpenWrt() || cap("wireless") === "available" },
+    { id: "dhcp", label: "DHCP", show: isOpenWrt() || cap("dhcp") === "available" },
+    { id: "firewall", label: "Firewall", show: isOpenWrt() || cap("firewall") === "available" || cap("portForward") === "available" },
     { id: "log", label: "Nhật ký", show: true },
     { id: "settings", label: "Cài đặt", show: true },
   ];
@@ -213,19 +217,27 @@ async function renderPage() {
 }
 
 function loginView() {
-  const lock = snap?.lock?.lockLeft ? `<p class="warn">Modem đang khóa, còn ${snap.lock.lockLeft}s.</p>` : "";
+  const locked = Boolean(snap?.lock?.lockLeft);
+  const remaining = snap?.lock
+    ? Math.max(0, (snap.lock.lockAfter || 3) - (snap.lock.loginTimes || 0))
+    : null;
+  const lock = locked
+    ? `<p class="warn">Modem đang khóa, còn ${snap?.lock?.lockLeft}s.</p>`
+    : remaining != null && (snap?.lock?.loginTimes || 0) > 0
+      ? `<p class="warn">Còn ${remaining} lần đăng nhập trước khi modem khóa.</p>`
+      : "";
   const unsupported = snap?.router.provider === "unsupported" || (!snap?.router.reachable && error);
   return `
     <div class="card login">
       <h1>Home Network Dashboard</h1>
-      <p class="muted">Phiên chỉ nằm trong bộ nhớ. Mật khẩu không ghi ra đĩa.</p>
+      <p class="muted">Phiên chỉ nằm trong bộ nhớ. Mật khẩu không ghi ra đĩa. Chỉ địa chỉ LAN.</p>
       ${lock}
       ${error ? `<p class="bad">${error}</p>` : ""}
       ${unsupported ? `<p class="warn">Thiết bị không nhận diện được: hiện Unsupported, không giả số liệu. Dùng Demo để xem UI.</p>` : `<p class="muted">${snap?.router.model || "Chưa nhận diện"} · ${snap?.router.url || ""}</p>`}
       <form id="login-form" class="grid">
-        <label>Tài khoản<input name="username" autocomplete="username" value="admin" /></label>
-        <label>Mật khẩu<input name="password" type="password" autocomplete="current-password" /></label>
-        <button class="btn primary" type="submit">Đăng nhập</button>
+        <label>Tài khoản<input name="username" autocomplete="username" value="admin" ${locked ? "disabled" : ""} /></label>
+        <label>Mật khẩu<input name="password" type="password" autocomplete="current-password" ${locked ? "disabled" : ""} /></label>
+        <button class="btn primary" type="submit" ${locked ? "disabled" : ""}>Đăng nhập</button>
       </form>
       <div class="row" style="margin-top:12px">
         <button class="btn" id="demo-huawei">Demo Huawei</button>
@@ -307,7 +319,12 @@ async function overview(root: Element) {
     </div>
   `;
   document.querySelector("#check-inet")?.addEventListener("click", async () => {
-    await invoke("check_internet");
+    try {
+      error = "";
+      await invoke("check_internet");
+    } catch (e) {
+      error = parseErr(e);
+    }
     await overview(root);
   });
 }
@@ -335,6 +352,18 @@ async function mapView(root: Element) {
 
 async function devicesView(root: Element, blockedOnly: boolean) {
   await loadDevices();
+  let filterMode = "";
+  let filterEnabled = false;
+  if (cap("macFilter") !== "unsupported") {
+    try {
+      const filter = await invoke<{ enabled: boolean; mode?: string | null }>("get_mac_filter");
+      filterMode = filter.mode || "";
+      filterEnabled = filter.enabled;
+    } catch (e) {
+      error = parseErr(e);
+    }
+  }
+  const allowlist = filterMode === "whitelist";
   const rows = devices.filter((d) => {
     if (blockedOnly && !d.blocked) return false;
     const q = search.toLowerCase();
@@ -342,6 +371,12 @@ async function devicesView(root: Element, blockedOnly: boolean) {
   });
   root.innerHTML = `
     <div class="card">
+      ${
+        cap("macFilter") === "unsupported"
+          ? ""
+          : `<p class="muted">MAC filter: ${filterEnabled ? "bật" : "tắt"} · ${allowlist ? "allowlist" : filterMode === "blacklist" ? "denylist" : "chưa rõ"}</p>`
+      }
+      ${allowlist ? `<p class="warn">Modem đang ở allowlist. App từ chối chặn/bỏ chặn và không đổi sang denylist.</p>` : ""}
       <div class="row">
         <input id="search" placeholder="Tìm tên, MAC, IP" value="${search}" />
         <span class="muted">${rows.length} thiết bị</span>
@@ -358,8 +393,8 @@ async function devicesView(root: Element, blockedOnly: boolean) {
               <td>${d.online ? '<span class="ok">Online</span>' : '<span class="muted">Offline</span>'}${d.blocked ? ' · <span class="bad">Blocked</span>' : ""}</td>
               <td class="row">
                 <button class="btn" data-rename="${d.mac}">Đổi tên</button>
-                ${d.protected ? "" : `<button class="btn" data-kick="${d.mac}">Kick</button>`}
-                ${cap("macFilter") === "unsupported" || d.protected ? "" : `<button class="btn ${d.blocked ? "" : "danger"}" data-block="${d.mac}" data-on="${d.blocked ? "0" : "1"}">${d.blocked ? "Bỏ chặn" : "Chặn"}</button>`}
+                ${cap("kick") === "unsupported" || d.protected ? "" : `<button class="btn" data-kick="${d.mac}">Kick</button>`}
+                ${cap("macFilter") === "unsupported" || d.protected || allowlist ? "" : `<button class="btn ${d.blocked ? "" : "danger"}" data-block="${d.mac}" data-on="${d.blocked ? "0" : "1"}">${d.blocked ? "Bỏ chặn" : "Chặn"}</button>`}
               </td>
             </tr>`,
             )
@@ -480,7 +515,16 @@ async function qosView(root: Element) {
 }
 
 async function simpleList(root: Element, cmd: string, keys: string[]) {
+  const needed = cmd === "get_wireless" ? "wireless" : cmd === "get_dhcp" ? "dhcp" : "";
+  if (needed && cap(needed) !== "available") {
+    root.innerHTML = `<div class="card"><p class="warn">${capLabel(needed)}</p><p class="muted">Router không lộ dữ liệu này.</p></div>`;
+    return;
+  }
   const rows = await invoke<Record<string, unknown>[]>(cmd);
+  if (!rows.length) {
+    root.innerHTML = `<div class="card"><p class="muted">Không có mục nào.</p></div>`;
+    return;
+  }
   root.innerHTML = `<div class="card"><table><thead><tr>${keys.map((k) => `<th>${k}</th>`).join("")}</tr></thead><tbody>
     ${rows.map((r) => `<tr>${keys.map((k) => `<td>${String(r[k] ?? "")}</td>`).join("")}</tr>`).join("")}
   </tbody></table></div>`;
@@ -513,10 +557,14 @@ async function logView(root: Element) {
 }
 
 async function settingsView(root: Element) {
-  const update = await invoke<{ current: string; latest?: string; newer: boolean; htmlUrl?: string; notes?: string }>("check_update").catch(() => null);
+  const update = await invoke<{ current: string; latest?: string; newer: boolean; htmlUrl?: string; notes?: string }>("check_update").catch((e) => {
+    error = parseErr(e);
+    return null;
+  });
   root.innerHTML = `
     <div class="card grid">
       <label>Địa chỉ modem/router<input id="url" value="${snap?.router.url.startsWith("demo:") ? "https://192.168.1.1" : snap?.router.url || "https://192.168.1.1"}" /></label>
+      <p class="muted">Chỉ http/https tới IP LAN hoặc localhost.</p>
       <label>Provider
         <select id="provider">
           <option value="auto">Tự nhận diện</option>
@@ -535,24 +583,53 @@ async function settingsView(root: Element) {
     </div>
     <div class="card">
       <strong>Cập nhật</strong>
-      <p>Đang dùng ${update?.current || "?"}. ${update?.newer ? `Có bản ${update.latest}.` : "Chưa có bản mới hơn."}</p>
+      <p>Đang dùng ${update?.current || "bản hiện tại"}. ${update ? (update.newer ? `Có bản ${update.latest}.` : update.notes || "Chưa có bản mới hơn.") : "Không kiểm tra được GitHub Releases."}</p>
       <button class="btn" id="open-rel">Mở GitHub Releases</button>
     </div>
     <div class="card">
       <strong>MAC máy này</strong>
       <p class="muted">${(snap?.localMacs || []).join(", ") || "Không đọc được"}</p>
-      <p>Các MAC này luôn được bảo vệ khỏi kick/block.</p>
+      <p>Bảo vệ lấy từ MAC giao diện máy đang chạy app, cộng danh sách local.</p>
+      <p>Danh sách bảo vệ thêm: ${(snap?.protected || []).filter((mac) => !(snap?.localMacs || []).includes(mac)).join(", ") || "trống"}</p>
+      <div class="row">
+        <input id="protect-mac" placeholder="MAC cần bảo vệ" />
+        <button class="btn" id="protect-add">Thêm</button>
+      </div>
     </div>
   `;
   (document.querySelector("#theme") as HTMLSelectElement).value = snap?.theme || "auto";
+  const providerGuess =
+    snap?.provider === "huawei" || snap?.provider === "mock-huawei"
+      ? "huawei"
+      : snap?.provider === "openwrt" || snap?.provider === "mock-openwrt"
+        ? "openwrt"
+        : "auto";
+  (document.querySelector("#provider") as HTMLSelectElement).value = providerGuess;
   document.querySelector("#save")?.addEventListener("click", async () => {
-    await invoke("save_settings", {
-      routerUrl: (document.querySelector("#url") as HTMLInputElement).value,
-      provider: (document.querySelector("#provider") as HTMLSelectElement).value,
-      theme: (document.querySelector("#theme") as HTMLSelectElement).value,
-    });
-    await refreshSnap();
-    render();
+    try {
+      error = "";
+      await invoke("save_settings", {
+        routerUrl: (document.querySelector("#url") as HTMLInputElement).value,
+        provider: (document.querySelector("#provider") as HTMLSelectElement).value,
+        theme: (document.querySelector("#theme") as HTMLSelectElement).value,
+      });
+      await refreshSnap();
+      render();
+    } catch (e) {
+      error = parseErr(e);
+      await settingsView(root);
+    }
+  });
+  document.querySelector("#protect-add")?.addEventListener("click", async () => {
+    const mac = (document.querySelector("#protect-mac") as HTMLInputElement).value;
+    try {
+      error = "";
+      await invoke("set_protected", { mac, on: true });
+      await refreshSnap();
+    } catch (e) {
+      error = parseErr(e);
+    }
+    await settingsView(root);
   });
   document.querySelector("#open-rel")?.addEventListener("click", () => openUrl("https://github.com/Long18/home-network-dashboard/releases"));
 }

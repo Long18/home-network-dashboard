@@ -65,7 +65,7 @@ impl MockState {
         } else {
             let mut c = Capabilities::huawei_base();
             c.kick = Cap::Available;
-            c.destinations = Cap::Available;
+            c.destinations = Cap::Unsupported;
             c
         }
     }
@@ -187,6 +187,17 @@ impl MockState {
 
     pub fn destinations(&self) -> AppResult<Destinations> {
         self.require()?;
+        if self.kind == "mock-huawei" {
+            return Ok(Destinations {
+                capability: Cap::Unsupported,
+                source: None,
+                items: vec![],
+                message: Some(
+                    "Firmware không lộ bảng phiên, DNS hoặc conntrack. Destinations = Unsupported."
+                        .into(),
+                ),
+            });
+        }
         Ok(Destinations {
             capability: Cap::Available,
             source: Some("fixture".into()),
@@ -253,6 +264,11 @@ mod tests {
         assert_eq!(devices.len(), 3);
         assert!(devices.iter().any(|d| d.mac == "02:00:00:00:00:01"));
         let dest = mock.destinations().unwrap();
+        assert_eq!(dest.capability, Cap::Unsupported);
+        assert!(dest.items.is_empty());
+        let mut ow = MockState::openwrt();
+        ow.login("demo", "demo").unwrap();
+        let dest = ow.destinations().unwrap();
         assert_eq!(dest.capability, Cap::Available);
         assert!(!dest.items.is_empty());
     }

@@ -21,6 +21,7 @@ pub struct HuaweiState {
     pub traffic: Option<TrafficMem>,
     pub managed_qos: HashMap<String, Vec<String>>,
     pub capabilities: Capabilities,
+    pub login_lock: Option<LoginLock>,
 }
 
 #[derive(Clone)]
@@ -40,6 +41,7 @@ impl HuaweiState {
             traffic: None,
             managed_qos: HashMap::new(),
             capabilities: Capabilities::huawei_base(),
+            login_lock: None,
         })
     }
 
@@ -98,6 +100,7 @@ impl HuaweiState {
             .get(&join_url(&self.url, "/"), Some(LANG_COOKIE))
             .await?;
         let lock = parse_login_page(&home.body);
+        self.login_lock = Some(lock.clone());
         if lock.lock_left > 0 {
             return Err(AppError::locked(lock.lock_left));
         }
@@ -161,6 +164,7 @@ impl HuaweiState {
                     cookie: candidate.clone(),
                     username: username.into(),
                 });
+                self.login_lock = None;
                 self.after_login().await?;
                 self.probe_destinations().await;
                 return Ok(());
@@ -169,13 +173,15 @@ impl HuaweiState {
         }
         let home = self.client.get(&join_url(&self.url, "/"), None).await?;
         let lock = parse_login_page(&home.body);
+        self.login_lock = Some(lock.clone());
         if lock.lock_left > 0 {
             return Err(AppError::locked(lock.lock_left));
         }
+        let remaining = lock.lock_after.saturating_sub(lock.login_times);
         Err(AppError::new(
             "LOGIN_REJECTED",
             format!(
-                "Sai tài khoản hoặc mật khẩu. Modem khóa sau {} lần sai.",
+                "Sai tài khoản hoặc mật khẩu. Còn {remaining} lần trước khi modem khóa (khóa sau {} lần sai).",
                 lock.lock_after
             ),
         ))
@@ -215,6 +221,7 @@ impl HuaweiState {
         self.traffic = None;
         self.managed_qos.clear();
         self.capabilities = Capabilities::huawei_base();
+        self.login_lock = None;
     }
 
     pub async fn devices(&self) -> AppResult<Vec<Device>> {
@@ -663,32 +670,11 @@ impl HuaweiState {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_millis();
-        let mut sample = TrafficSample {
-            kind: kind.into(),
-            upload_mbps: None,
-            download_mbps: None,
-            warmup: true,
-            window_seconds: None,
-            sent,
-            received,
-        };
-        if let Some(prev) = &self.traffic
-            && prev.kind == kind
-            && now > prev.at_ms
-        {
-            let seconds = (now - prev.at_ms) as f64 / 1000.0;
-            if (0.5..=60.0).contains(&seconds)
-                && let (Some(up), Some(down)) = (
-                    counter_delta(sent, prev.sent),
-                    counter_delta(received, prev.received),
-                )
-            {
-                sample.upload_mbps = Some(mbps(up, seconds));
-                sample.download_mbps = Some(mbps(down, seconds));
-                sample.window_seconds = Some((seconds * 10.0).round() / 10.0);
-                sample.warmup = false;
-            }
-        }
+        let prev = self
+            .traffic
+            .as_ref()
+            .map(|t| (t.kind.clone(), t.at_ms, t.sent, t.received));
+        let sample = wan_sample(kind, sent, received, now, prev.as_ref());
         self.traffic = Some(TrafficMem {
             kind: kind.into(),
             at_ms: now,
@@ -711,25 +697,16 @@ impl HuaweiState {
             if let Ok(res) = self.get(path).await
                 && res.status == 200
                 && !res.body.contains("txt_Password")
+                && let Some(kind) = destination_source(&res.body)
             {
-                let items = parse_destination_hosts(&res.body);
-                let useful: Vec<_> = items
-                    .into_iter()
-                    .filter(|d| !d.ip.is_empty() || d.host.contains('.'))
-                    .collect();
-                if !useful.is_empty()
-                    && (res.body.contains("dst=")
-                        || res.body.to_ascii_lowercase().contains("destination")
-                        || res.body.contains("conntrack"))
-                {
-                    self.capabilities.destinations = Cap::Available;
-                    return Destinations {
-                        capability: Cap::Available,
-                        source: Some(path.into()),
-                        items: useful,
-                        message: None,
-                    };
-                }
+                let items = parse_destination_source(&res.body);
+                self.capabilities.destinations = Cap::Available;
+                return Destinations {
+                    capability: Cap::Available,
+                    source: Some(format!("{path} ({kind})")),
+                    items,
+                    message: None,
+                };
             }
         }
         self.capabilities.destinations = Cap::Unsupported;
