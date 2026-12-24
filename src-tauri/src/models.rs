@@ -267,6 +267,7 @@ pub struct LogEntry {
 pub struct SystemStatus {
     pub cpu_percent: Option<u32>,
     pub uptime_secs: Option<u64>,
+    pub memory_percent: Option<u32>,
     pub memory_used_kb: Option<u64>,
     pub memory_total_kb: Option<u64>,
 }
@@ -281,10 +282,29 @@ pub struct ParentalState {
 #[serde(rename_all = "camelCase")]
 pub struct WanStatus {
     pub ip: Option<String>,
+    pub gateway: Option<String>,
     pub connected: bool,
     pub dns: Option<String>,
     pub ddns: Option<String>,
     pub ntp: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WlanStation {
+    pub mac: String,
+    pub rssi: Option<i32>,
+    pub tx_rate: Option<u32>,
+    pub rx_rate: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EthPort {
+    pub port: u32,
+    pub link: String,
+    pub speed: String,
+    pub duplex: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

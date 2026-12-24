@@ -881,11 +881,20 @@ impl HuaweiState {
             .as_deref()
             .or(info.as_deref())
             .ok_or_else(|| AppError::new("UNSUPPORTED", "WAN status is not available."))?;
-        let ip = cfg
-            .as_deref()
-            .and_then(parse_wan_ip)
+        let cache = self
+            .page_ok("/html/bbsp/common/wan_list_cache_wan.asp")
+            .await;
+        let internet = cache.as_deref().and_then(parse_internet_wan);
+        let ip = internet
+            .as_ref()
+            .map(|w| w.0.clone())
+            .or_else(|| cfg.as_deref().and_then(parse_wan_ip))
             .or_else(|| info.as_deref().and_then(parse_wan_ip));
-        let dns = cfg.as_deref().and_then(parse_wan_dns);
+        let gateway = internet.as_ref().and_then(|w| w.1.clone());
+        let dns = internet
+            .as_ref()
+            .and_then(|w| w.2.clone())
+            .or_else(|| cfg.as_deref().and_then(parse_wan_dns));
         let ddns = self
             .page_ok("/html/bbsp/ddns/ddns.asp")
             .await
@@ -900,6 +909,7 @@ impl HuaweiState {
         Ok(WanStatus {
             connected: ip.is_some() || body.to_ascii_lowercase().contains("connected"),
             ip,
+            gateway,
             dns,
             ddns,
             ntp,
@@ -976,6 +986,29 @@ impl HuaweiState {
             rx_power: rx,
             temperature: temp,
         })
+    }
+
+    pub async fn stations(&self) -> AppResult<Vec<WlanStation>> {
+        let body = self
+            .page_ok("/html/amp/wlaninfo/getassociateddeviceinfo.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Wi-Fi station table is not available."))?;
+        Ok(parse_wlan_stations(&body))
+    }
+
+    pub async fn eth_ports(&self) -> AppResult<Vec<EthPort>> {
+        let body = self
+            .page_ok("/html/amp/ethinfo/ethinfo.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Ethernet port table is not available."))?;
+        let ports = parse_eth_ports(&body);
+        if ports.is_empty() {
+            return Err(AppError::new(
+                "UNSUPPORTED",
+                "Ethernet port values were not on the page.",
+            ));
+        }
+        Ok(ports)
     }
 
     pub async fn guest(&self) -> AppResult<GuestStatus> {

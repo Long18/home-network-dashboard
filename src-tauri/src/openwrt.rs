@@ -499,6 +499,7 @@ impl OpenWrtState {
         Ok(SystemStatus {
             cpu_percent: None,
             uptime_secs: row.get("uptime").and_then(|v| v.as_u64()),
+            memory_percent: None,
             memory_used_kb: row
                 .pointer("/memory/total")
                 .and_then(|v| v.as_u64())
@@ -552,6 +553,7 @@ impl OpenWrtState {
         Ok(WanStatus {
             connected: ip.is_some(),
             ip,
+            gateway: None,
             dns,
             ddns: None,
             ntp: None,

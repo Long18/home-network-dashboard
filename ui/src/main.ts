@@ -112,7 +112,8 @@ let paletteOpen = false;
 let paletteQuery = "";
 let selectedMac = "";
 let lastTraffic: Traffic | null = null;
-let lastSystem: { cpuPercent?: number | null; uptimeSecs?: number | null; memoryUsedKb?: number | null; memoryTotalKb?: number | null } | null = null;
+let lastSystem: { cpuPercent?: number | null; uptimeSecs?: number | null; memoryPercent?: number | null; memoryUsedKb?: number | null; memoryTotalKb?: number | null } | null = null;
+let lastStations: { mac: string; rssi?: number | null; txRate?: number | null; rxRate?: number | null }[] = [];
 let samples: { down: number; up: number }[] = [];
 let peakDown = 0;
 let peakUp = 0;
@@ -212,7 +213,30 @@ function cpuLabel() {
 }
 
 function ramLabel() {
+  if (lastSystem?.memoryPercent != null) return `RAM ${lastSystem.memoryPercent}%`;
   return lastSystem?.memoryTotalKb == null ? "RAM Not reported" : `RAM ${Math.round(lastSystem.memoryTotalKb / 1024)} MB`;
+}
+
+function ramMetric() {
+  if (lastSystem?.memoryPercent != null) return `${lastSystem.memoryPercent}%`;
+  if (lastSystem?.memoryTotalKb == null) return "Not reported";
+  return `${Math.round((lastSystem.memoryUsedKb || 0) / 1024)} / ${Math.round(lastSystem.memoryTotalKb / 1024)} MB`;
+}
+
+function stationFor(mac: string) {
+  return lastStations.find((s) => s.mac.toLowerCase() === mac.toLowerCase());
+}
+
+async function pullStations() {
+  if (!snap?.authenticated) {
+    lastStations = [];
+    return;
+  }
+  try {
+    lastStations = await invoke("get_stations");
+  } catch {
+    lastStations = [];
+  }
 }
 
 function uptimeLabel() {
@@ -363,7 +387,7 @@ function render() {
     </div>
     <dialog id="help-dialog">
       <h3>Help</h3>
-      <p>DSCP is not an Mbps cap. Kick is a temporary disconnect. This computer is protected from kick and block. Destinations appear only when the router exposes conntrack, DNS, or a session table. CPU and uptime appear when the modem status page exposes them. RAM, per-device speed, Wi-Fi signal, usage history, and country maps stay Unsupported when the firmware does not provide them.</p>
+      <p>DSCP is not an Mbps cap. Kick is a temporary disconnect. This computer is protected from kick and block. Destinations appear only when the router exposes conntrack, DNS, or a session table. CPU, memory percent, uptime, WAN address, Wi-Fi signal, and Ethernet ports appear when the modem status pages expose them. Per-device internet traffic, usage history, and country maps stay Unsupported when the firmware does not provide them.</p>
       <form method="dialog"><button class="btn">Close</button></form>
     </dialog>
     ${paletteOpen ? paletteView() : ""}
@@ -394,8 +418,8 @@ function deviceDialog() {
       <span>Connected via</span><div>${esc(d.ssid || d.portType || "LAN")}</div>
       <span>IPv4</span><div>${esc(d.ip)}</div>
       <span>MAC</span><div>${esc(d.mac)}</div>
-      <span>Signal</span><div>Unsupported</div>
-      <span>Link rate</span><div>Unsupported</div>
+      <span>Signal</span><div>${stationFor(d.mac)?.rssi == null ? "Not reported" : `${stationFor(d.mac)?.rssi} dBm`}</div>
+      <span>Link rate</span><div>${stationFor(d.mac)?.txRate == null ? "Not reported" : `TX ${stationFor(d.mac)?.txRate} · RX ${stationFor(d.mac)?.rxRate ?? "—"} Mbit/s`}</div>
       <span>Traffic now</span><div>Unsupported</div>
       <span>Data used</span><div>Unsupported</div>
       <span>Detected as</span><div>${esc(d.deviceType || kind)} · ${esc(d.hostname || d.name)}</div>
@@ -531,7 +555,7 @@ async function renderPage() {
     else if (page === "blocked") await devicesView(root, true);
     else if (page === "traffic") await trafficView(root);
     else if (page === "qos") await qosView(root);
-    else if (page === "wireless") await simpleList(root, "get_wireless", ["id", "ssid", "enabled", "channel"]);
+    else if (page === "wireless") await wirelessView(root);
     else if (page === "dhcp") await simpleList(root, "get_dhcp", ["hostname", "ip", "mac"]);
     else if (page === "firewall") await firewallView(root);
     else if (page === "parental") await parentalView(root);
@@ -695,7 +719,7 @@ async function overview(root: Element) {
     <div class="cards cards-4">
       <div class="card">${cardHead(ICONS.settings, "System")}<div class="metric" style="font-size:22px">${esc(snap?.router.model || snap?.provider || "Gateway")}</div><div class="sub">${esc(snap?.router.version || snap?.provider || "")} · ${esc(snap?.router.url || "")}</div></div>
       <div class="card">${cardHead(ICONS.qos, "CPU")}<div class="metric">${lastSystem?.cpuPercent == null ? "Not reported" : `${lastSystem.cpuPercent}%`}</div><div class="bar"><span style="width:${lastSystem?.cpuPercent ?? 0}%"></span></div><div class="sub">${lastSystem?.cpuPercent == null ? "CPU was not on the status page." : "From the modem status page."}</div></div>
-      <div class="card">${cardHead(ICONS.dhcp, "Memory")}<div class="metric">${lastSystem?.memoryTotalKb == null ? "Not reported" : `${Math.round((lastSystem.memoryUsedKb || 0) / 1024)} / ${Math.round(lastSystem.memoryTotalKb / 1024)} MB`}</div><div class="bar"><span style="width:${lastSystem?.memoryTotalKb ? Math.round(((lastSystem.memoryUsedKb || 0) / lastSystem.memoryTotalKb) * 100) : 0}%"></span></div><div class="sub">${lastSystem?.memoryTotalKb == null ? "The modem leaves memory counters empty." : "From the router status read."}</div></div>
+      <div class="card">${cardHead(ICONS.dhcp, "Memory")}<div class="metric">${ramMetric()}</div><div class="bar"><span style="width:${lastSystem?.memoryPercent ?? (lastSystem?.memoryTotalKb ? Math.round(((lastSystem.memoryUsedKb || 0) / lastSystem.memoryTotalKb) * 100) : 0)}%"></span></div><div class="sub">${lastSystem?.memoryPercent == null && lastSystem?.memoryTotalKb == null ? "The modem did not report memory." : "From the modem status page."}</div></div>
       <div class="card">${cardHead(ICONS.overview, "Uptime")}<div class="metric">${fmtUptime(lastSystem?.uptimeSecs)}</div><div class="sub">${lastSystem?.uptimeSecs == null ? "Uptime was not on the status page." : "From the modem status page."}</div></div>
     </div>
     <div class="cards cards-3">
@@ -728,7 +752,7 @@ async function overview(root: Element) {
       </div>
       <div class="card">${cardHead(ICONS.devices, "Clients")}
         <div class="clients">${online.slice(0, 12).map((d) => `<div class="client"><i class="dot on"></i><span>${esc(d.name)}</span><span class="sig">${esc(d.ip)} · ${esc(d.portType || "LAN")}</span></div>`).join("") || `<p class="muted">No clients online.</p>`}</div>
-        <div class="sub">Wi-Fi signal and per-device Mbps: Unsupported</div>
+        <div class="sub">Wi-Fi signal appears on Devices when the station table answers. Per-device internet traffic: Unsupported</div>
       </div>
     </div>
   `;
@@ -806,6 +830,7 @@ async function devicesView(root: Element, blockedOnly: boolean) {
     }
   }
   const allowlist = filterMode === "whitelist";
+  await pullStations();
   const reserved = await invoke<{ mac: string; ip: string }[]>("get_static_dhcp").catch(() => []);
   const fixed = new Map(reserved.map((r) => [r.mac.toLowerCase(), r.ip]));
   const rows = devices.filter((d) => {
@@ -823,7 +848,7 @@ async function devicesView(root: Element, blockedOnly: boolean) {
       <div class="table-wrap"><table class="devtable"><thead><tr><th>Device</th><th>Connection</th><th>Fixed IP <span class="help-inline" title="Read from the modem static DHCP table when a reservation exists.">?</span></th><th>Block internet <span class="help-inline" title="Uses the Huawei MAC denylist when available.">?</span></th><th></th></tr></thead>
       <tbody>${rows.map((d) => `<tr>
         <td><div class="row"><div class="avatar">${KIND_SVG[deviceKind(d)] || KIND_SVG.computer}</div><div><strong>${esc(d.name)}</strong>${d.protected ? ' <span class="pill">protected</span>' : ""}<div class="muted">${esc(d.mac)}</div></div></div></td>
-        <td><span class="pill">${esc(d.ssid || d.portType || "LAN")}</span><div class="muted">${esc(d.ip)} · ${d.online ? "Online" : "Offline"}</div></td>
+        <td><span class="pill">${esc(d.ssid || d.portType || "LAN")}</span><div class="muted">${esc(d.ip)} · ${d.online ? "Online" : "Offline"}${stationFor(d.mac)?.rssi != null ? ` · ${stationFor(d.mac)?.rssi} dBm` : ""}</div></td>
         <td>${fixed.get(d.mac.toLowerCase()) ? esc(fixed.get(d.mac.toLowerCase()) || "") : `<span class="muted">—</span>`}</td>
         <td>${cap("macFilter") === "unsupported" || d.protected || allowlist ? `<span class="muted">${d.blocked ? "Blocked" : "—"}</span>` : `<button class="toggle ${d.blocked ? "on" : ""}" data-block="${esc(d.mac)}" data-on="${d.blocked ? "0" : "1"}" title="${d.blocked ? "Unblock" : "Block internet"}"></button>`}</td>
         <td><div class="row">${cap("kick") === "unsupported" || d.protected ? "" : `<button class="btn" data-kick="${esc(d.mac)}">Disconnect</button>`}<button class="btn" data-open="${esc(d.mac)}">Details</button></div></td>
@@ -956,6 +981,30 @@ async function simpleList(root: Element, cmd: string, keys: string[]) {
     }</div>`;
 }
 
+async function wirelessView(root: Element) {
+  if (cap("wireless") !== "available") {
+    root.innerHTML = `${pageHead("Wireless", "This router does not expose that data.")}<div class="card"><p class="warn">Unsupported</p></div>`;
+    return;
+  }
+  const radios = await invoke<Record<string, unknown>[]>("get_wireless");
+  await pullStations();
+  root.innerHTML = `${pageHead("Wireless", "SSIDs, channels, and associated station signal when the modem exposes them. Passwords are never shown.")}
+    <div class="card">${
+      radios.length
+        ? `<table class="devtable"><thead><tr><th>id</th><th>ssid</th><th>enabled</th><th>channel</th></tr></thead><tbody>${radios
+            .map((r) => `<tr><td>${esc(String(r.id ?? ""))}</td><td>${esc(String(r.ssid ?? ""))}</td><td>${esc(String(r.enabled ?? ""))}</td><td>${esc(String(r.channel ?? ""))}</td></tr>`)
+            .join("")}</tbody></table>`
+        : `<p class="muted">No entries.</p>`
+    }</div>
+    <div class="card" style="margin-top:12px"><div class="card-head">STATIONS</div>${
+      lastStations.length
+        ? `<table class="devtable"><thead><tr><th>MAC</th><th>Signal</th><th>Link rate</th></tr></thead><tbody>${lastStations
+            .map((s) => `<tr><td>${esc(s.mac)}</td><td>${s.rssi == null ? "Not reported" : `${s.rssi} dBm`}</td><td>${s.txRate == null ? "Not reported" : `TX ${s.txRate} · RX ${s.rxRate ?? "—"} Mbit/s`}</td></tr>`)
+            .join("")}</tbody></table>`
+        : `<p class="muted">No associated stations reported.</p>`
+    }<div class="sub">Link rate is the Wi-Fi PHY rate, not internet traffic.</div></div>`;
+}
+
 async function guestView(root: Element) {
   const guest = await invoke<{ ssid: string; enabled: boolean }>("get_guest");
   root.innerHTML = `${pageHead("Guest Network", "Guest SSID read from the modem. This app does not change the guest password.")}
@@ -964,13 +1013,14 @@ async function guestView(root: Element) {
 
 async function wanView(root: Element) {
   await pullTraffic();
-  const wan = await invoke<{ ip?: string | null; connected: boolean; dns?: string | null; ddns?: string | null; ntp?: string | null }>("get_wan");
-  root.innerHTML = `${pageHead("Internet (WAN)", "WAN address, DNS, DDNS, and NTP when the router exposes them. Throughput comes from WAN counters.")}
+  const wan = await invoke<{ ip?: string | null; gateway?: string | null; connected: boolean; dns?: string | null; ddns?: string | null; ntp?: string | null }>("get_wan");
+  root.innerHTML = `${pageHead("Internet (WAN)", "Internet WAN address, gateway, DNS, DDNS, and NTP when the router exposes them. Throughput comes from WAN counters.")}
     <div class="cards cards-3">
       <div class="card"><div class="card-head">STATUS</div><div class="metric" style="font-size:22px">${wan.connected ? "Connected" : "Unknown"}</div></div>
       <div class="card"><div class="card-head">WAN IP</div><div class="metric" style="font-size:22px">${esc(wan.ip || "Not reported")}</div></div>
-      <div class="card"><div class="card-head">THROUGHPUT</div><div class="metric" style="font-size:22px">↓ ${fmtMbps(lastTraffic?.downloadMbps, Boolean(lastTraffic?.warmup))}</div><div class="sub">↑ ${fmtMbps(lastTraffic?.uploadMbps, Boolean(lastTraffic?.warmup))}</div></div>
+      <div class="card"><div class="card-head">GATEWAY</div><div class="metric" style="font-size:22px">${esc(wan.gateway || "Not reported")}</div></div>
     </div>
+    <div class="card" style="margin-bottom:12px"><div class="card-head">THROUGHPUT</div><div class="metric" style="font-size:22px">↓ ${fmtMbps(lastTraffic?.downloadMbps, Boolean(lastTraffic?.warmup))}</div><div class="sub">↑ ${fmtMbps(lastTraffic?.uploadMbps, Boolean(lastTraffic?.warmup))}</div></div>
     <div class="cards cards-3">
       <div class="card"><div class="card-head">DNS</div><div class="metric" style="font-size:18px">${esc(wan.dns || "Not reported")}</div></div>
       <div class="card"><div class="card-head">DDNS</div><div class="metric" style="font-size:18px">${esc(wan.ddns || "Not reported")}</div></div>
@@ -989,13 +1039,21 @@ async function statusView(root: Element) {
   const optic = snap?.provider === "huawei" || snap?.provider === "mock-huawei"
     ? await invoke<{ link: string; txPower: string; rxPower: string; temperature: string }>("get_optic").catch(() => null)
     : null;
+  const ports = await invoke<{ port: number; link: string; speed: string; duplex: string }[]>("get_eth_ports").catch(() => []);
   root.innerHTML = `${pageHead("Status", "Modem health read from the status and optical pages.")}
     <div class="cards cards-4">
       <div class="card"><div class="card-head">CPU</div><div class="metric">${lastSystem?.cpuPercent == null ? "Not reported" : `${lastSystem.cpuPercent}%`}</div></div>
       <div class="card"><div class="card-head">UPTIME</div><div class="metric" style="font-size:22px">${fmtUptime(lastSystem?.uptimeSecs)}</div></div>
-      <div class="card"><div class="card-head">MEMORY</div><div class="metric">${lastSystem?.memoryTotalKb == null ? "Not reported" : `${Math.round(lastSystem.memoryTotalKb / 1024)} MB`}</div><div class="sub">${lastSystem?.memoryTotalKb == null ? "The modem leaves memory counters empty." : "From the router status read."}</div></div>
+      <div class="card"><div class="card-head">MEMORY</div><div class="metric">${ramMetric()}</div><div class="sub">${lastSystem?.memoryPercent == null && lastSystem?.memoryTotalKb == null ? "The modem did not report memory." : "From the modem status page."}</div></div>
       <div class="card"><div class="card-head">OPTICAL</div><div class="metric" style="font-size:22px">${optic ? esc(optic.link) : "Not reported"}</div><div class="sub">${optic ? `RX ${esc(optic.rxPower)} · TX ${esc(optic.txPower)} · ${esc(optic.temperature)}` : "No optical page on this router."}</div></div>
-    </div>`;
+    </div>
+    <div class="card" style="margin-top:12px"><div class="card-head">ETHERNET PORTS</div>${
+      ports.length
+        ? `<table class="devtable"><thead><tr><th>Port</th><th>Link</th><th>Speed</th><th>Duplex</th></tr></thead><tbody>${ports
+            .map((p) => `<tr><td>LAN${p.port}</td><td>${esc(p.link)}</td><td>${esc(p.speed)}</td><td>${esc(p.duplex)}</td></tr>`)
+            .join("")}</tbody></table>`
+        : `<p class="muted">Ethernet ports: Not reported</p>`
+    }</div>`;
 }
 
 async function parentalView(root: Element) {

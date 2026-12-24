@@ -783,6 +783,7 @@ async fn get_system(state: State<'_, AppState>) -> Result<SystemStatus, String> 
         0 => Ok(SystemStatus {
             cpu_percent: Some(18),
             uptime_secs: Some(90_061),
+            memory_percent: Some(35),
             memory_used_kb: Some(180_000),
             memory_total_kb: Some(512_000),
         }),
@@ -870,6 +871,7 @@ async fn get_wan(state: State<'_, AppState>) -> Result<WanStatus, String> {
     }
     Ok(WanStatus {
         ip: Some("192.0.2.1".into()),
+        gateway: Some("192.0.2.254".into()),
         connected: true,
         dns: Some("192.0.2.53".into()),
         ddns: Some("off · demo".into()),
@@ -890,6 +892,68 @@ async fn get_dmz(state: State<'_, AppState>) -> Result<Option<String>, String> {
         return result;
     }
     Ok(None)
+}
+
+#[tauri::command]
+async fn get_stations(state: State<'_, AppState>) -> Result<Vec<WlanStation>, String> {
+    let live = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Huawei(h) if h.session.is_some()
+    );
+    if live {
+        let hw = take_huawei(&state).await?;
+        let result = hw.stations().await.map_err(map_err);
+        put_huawei(&state, hw).await;
+        return result;
+    }
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(vec![WlanStation {
+            mac: "02:00:00:00:00:02".into(),
+            rssi: Some(-55),
+            tx_rate: Some(144),
+            rx_rate: Some(130),
+        }]);
+    }
+    Ok(vec![])
+}
+
+#[tauri::command]
+async fn get_eth_ports(state: State<'_, AppState>) -> Result<Vec<EthPort>, String> {
+    let live = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Huawei(h) if h.session.is_some()
+    );
+    if live {
+        let hw = take_huawei(&state).await?;
+        let result = hw.eth_ports().await.map_err(map_err);
+        put_huawei(&state, hw).await;
+        return result;
+    }
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(vec![
+            EthPort {
+                port: 1,
+                link: "Up".into(),
+                speed: "1000 Mbit/s".into(),
+                duplex: "Full-duplex".into(),
+            },
+            EthPort {
+                port: 2,
+                link: "Down".into(),
+                speed: "--".into(),
+                duplex: "--".into(),
+            },
+        ]);
+    }
+    Ok(vec![])
 }
 
 #[tauri::command]
@@ -1167,6 +1231,8 @@ pub fn run() {
             get_static_dhcp,
             get_wan,
             get_optic,
+            get_stations,
+            get_eth_ports,
             get_guest,
             get_dmz,
             get_wireless,

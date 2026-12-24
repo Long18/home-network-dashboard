@@ -353,12 +353,115 @@ pub fn parse_system(body: &str) -> SystemStatus {
             r.captures_iter(body)
                 .find_map(|c| c[1].parse::<u64>().ok().filter(|n| *n > 0))
         });
+    let memory_percent = Regex::new(r#"var memUsed\s*=\s*['"](\d+)\s*%['"]"#)
+        .ok()
+        .and_then(|r| r.captures(body))
+        .and_then(|c| c[1].parse().ok());
     SystemStatus {
         cpu_percent: cpu,
         uptime_secs: uptime,
+        memory_percent,
         memory_used_kb: None,
         memory_total_kb: None,
     }
+}
+
+pub fn parse_internet_wan(body: &str) -> Option<(String, Option<String>, Option<String>)> {
+    let body = decode_js(body);
+    let re = Regex::new(r"new WanPPP\(([^)]*)\)").ok()?;
+    for cap in re.captures_iter(&body) {
+        let a = js_args(&cap[1]);
+        if a.len() < 19 {
+            continue;
+        }
+        let internet = [
+            &a[8],
+            a.get(27).unwrap_or(&String::new()),
+            a.get(28).unwrap_or(&String::new()),
+        ]
+        .iter()
+        .any(|s| s.to_ascii_uppercase().contains("INTERNET"));
+        if !internet || !valid_ipv4(&a[14]) || a[14].starts_with("192.168.") || a[14] == "0.0.0.0" {
+            continue;
+        }
+        let gateway = valid_ipv4(&a[15]).then(|| a[15].clone());
+        let dns: Vec<_> = [&a[18], a.get(19).unwrap_or(&String::new())]
+            .into_iter()
+            .filter(|s| valid_ipv4(s))
+            .cloned()
+            .collect();
+        return Some((
+            a[14].clone(),
+            gateway,
+            (!dns.is_empty()).then(|| dns.join(", ")),
+        ));
+    }
+    None
+}
+
+pub fn parse_wlan_stations(body: &str) -> Vec<crate::models::WlanStation> {
+    let body = decode_js(body);
+    let mut out = Vec::new();
+    for cap in Regex::new(r"new stAssociatedDevice\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(&body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 6 || !valid_mac(&a[1]) {
+            continue;
+        }
+        out.push(crate::models::WlanStation {
+            mac: norm_mac(&a[1]),
+            rx_rate: a[3].parse().ok(),
+            tx_rate: a[4].parse().ok(),
+            rssi: a[5].parse().ok(),
+        });
+    }
+    out
+}
+
+pub fn parse_eth_ports(body: &str) -> Vec<crate::models::EthPort> {
+    let mut out = Vec::new();
+    let port_re = Regex::new(r"LANPort\.(\d+)").expect("static regex");
+    for cap in Regex::new(r"new GEInfo\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 4 {
+            continue;
+        }
+        let Some(port) = port_re.captures(&a[0]).and_then(|c| c[1].parse().ok()) else {
+            continue;
+        };
+        let duplex = match a[1].as_str() {
+            "1" => "Full-duplex",
+            "0" => "Half-duplex",
+            _ => "--",
+        };
+        let speed = match a[2].as_str() {
+            "0" => "10 Mbit/s",
+            "1" => "100 Mbit/s",
+            "2" => "1000 Mbit/s",
+            "3" => "2500 Mbit/s",
+            _ => "--",
+        };
+        out.push(crate::models::EthPort {
+            port,
+            duplex: duplex.into(),
+            speed: if a[3] == "1" {
+                speed.into()
+            } else {
+                "--".into()
+            },
+            link: if a[3] == "1" {
+                "Up".into()
+            } else {
+                "Down".into()
+            },
+        });
+    }
+    out
 }
 
 pub fn parse_wlan(body: &str) -> Vec<WirelessRadio> {
@@ -803,6 +906,30 @@ mod tests {
         assert_eq!(sys.cpu_percent, Some(48));
         assert_eq!(sys.uptime_secs, Some(206338));
         assert!(sys.memory_total_kb.is_none());
+        let mem =
+            parse_system("var cpuUsed = '5%';\nvar memUsed = '28%';\nvar dev_uptime = '10';\n");
+        assert_eq!(mem.memory_percent, Some(28));
+    }
+
+    #[test]
+    fn parses_internet_wan_stations_and_eth() {
+        let wan = parse_internet_wan(
+            "new WanPPP('wan','0','0','AlwaysOn','02:00:00:00:00:01','Connected','ERROR_NONE','','1_TR069_R_VID_2501','1','','','Connected','IP_Routed','192.0.2.8','192.0.2.1','1','','','','','','','','','','','TR069','TR069'),new WanPPP('wan2','0','0','AlwaysOn','02:00:00:00:00:02','Connected','ERROR_NONE','','OLT_C_INTERNET_PPPOE_WAN','1','','','Connected','IP_Routed','192.0.2.20','192.0.2.1','1','','192.0.2.53','192.0.2.54','','','','','','','','INTERNET','INTERNET')",
+        )
+        .unwrap();
+        assert_eq!(wan.0, "192.0.2.20");
+        assert_eq!(wan.1.as_deref(), Some("192.0.2.1"));
+        assert_eq!(wan.2.as_deref(), Some("192.0.2.53, 192.0.2.54"));
+        let sta = parse_wlan_stations(
+            "new stAssociatedDevice('wlan.1','02:00:00:00:00:03','100','10','20','-60','-90','30','30')",
+        );
+        assert_eq!(sta[0].rssi, Some(-60));
+        assert_eq!(sta[0].tx_rate, Some(20));
+        let ports = parse_eth_ports(
+            "new GEInfo('InternetGatewayDevice.X_HW_DEBUG.AMP.LANPort.1.CommonConfig','1','2','1'),new GEInfo('InternetGatewayDevice.X_HW_DEBUG.AMP.LANPort.4.CommonConfig','0','0','0')",
+        );
+        assert_eq!(ports[0].speed, "1000 Mbit/s");
+        assert_eq!(ports[1].link, "Down");
     }
 
     #[test]
