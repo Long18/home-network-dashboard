@@ -121,6 +121,10 @@ pub fn join_url(base: &str, path: &str) -> String {
 }
 
 pub fn local_macs() -> Vec<String> {
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows")),
+        allow(unused_mut)
+    )]
     let mut macs = Vec::new();
     #[cfg(target_os = "macos")]
     {
