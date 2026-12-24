@@ -167,6 +167,7 @@ impl HuaweiState {
                 self.login_lock = None;
                 self.after_login().await?;
                 self.probe_destinations().await;
+                self.refresh_features().await;
                 return Ok(());
             }
             sleep(Duration::from_millis(200)).await;
@@ -350,6 +351,12 @@ impl HuaweiState {
             .iter()
             .find(|d| d.mac == mac)
             .ok_or_else(|| AppError::new("DEVICE_NOT_FOUND", "Không thấy thiết bị."))?;
+        if block && crate::lan::is_host_identity(&dev.mac, &dev.ip) {
+            return Err(AppError::new(
+                "DEVICE_PROTECTED",
+                "Thiết bị ưu tiên không bị chặn.",
+            ));
+        }
         let mut page = self.get("/html/bbsp/macfilter/macfilter.asp").await?;
         if !mac_filter_valid(&page.body) {
             return Err(AppError::new(
@@ -431,6 +438,12 @@ impl HuaweiState {
             .iter()
             .find(|d| d.mac == mac)
             .ok_or_else(|| AppError::new("DEVICE_NOT_FOUND", "Không thấy thiết bị."))?;
+        if crate::lan::is_host_identity(&dev.mac, &dev.ip) {
+            return Err(AppError::new(
+                "DEVICE_PROTECTED",
+                "Thiết bị ưu tiên không bị kick.",
+            ));
+        }
         let pages = [
             "/html/bbsp/userdevinfo/userdevinfolan.asp",
             "/html/bbsp/userdevinfo/userdevinfosmart.asp?type=wifidev",
@@ -719,6 +732,329 @@ impl HuaweiState {
                     .into(),
             ),
         }
+    }
+
+    async fn page_ok(&self, path: &str) -> Option<String> {
+        let read = |res: crate::lan::LanResponse| {
+            (res.status == 200 && !res.body.contains("txt_Password") && res.body.len() > 80)
+                .then_some(res.body)
+        };
+        if let Ok(res) = self.get(path).await
+            && let Some(body) = read(res)
+        {
+            return Some(body);
+        }
+        let _ = self.get("/frame.asp").await;
+        self.get(path).await.ok().and_then(read)
+    }
+
+    pub async fn refresh_features(&mut self) {
+        if let Some(body) = self.page_ok("/html/amp/wlaninfo/wlaninfo.asp").await {
+            self.capabilities.wireless = if parse_wlan(&body).is_empty() {
+                Cap::Unsupported
+            } else {
+                Cap::Available
+            };
+        }
+        self.capabilities.dhcp = if self
+            .page_ok("/html/bbsp/dhcpinfo/dhcpinfo.asp")
+            .await
+            .is_some()
+        {
+            Cap::Available
+        } else {
+            Cap::Unsupported
+        };
+        self.capabilities.parental = if self
+            .page_ok("/html/bbsp/parentalctrl/parentalctrlstatus.asp")
+            .await
+            .as_deref()
+            .and_then(parse_parental_enabled)
+            .is_some()
+        {
+            Cap::Available
+        } else {
+            Cap::Unsupported
+        };
+        self.capabilities.firewall = if self
+            .page_ok("/html/bbsp/firewalllevel/firewalllevelviettela2.asp")
+            .await
+            .as_deref()
+            .and_then(parse_firewall_level)
+            .is_some()
+        {
+            Cap::Available
+        } else {
+            Cap::Unsupported
+        };
+        // shortcut: Viettel portmapping.asp is a short shell until a rule constructor is parsed
+        self.capabilities.port_forward = if self.page_ok("/html/bbsp/upnp/upnp.asp").await.is_some()
+            || self
+                .page_ok("/html/bbsp/portmapping/portmapping.asp")
+                .await
+                .is_some()
+        {
+            Cap::Available
+        } else {
+            Cap::Unsupported
+        };
+        self.capabilities.system_log = if self
+            .page_ok("/html/ssmp/userlog/logview.asp")
+            .await
+            .is_some()
+        {
+            Cap::Available
+        } else {
+            Cap::Unsupported
+        };
+        self.capabilities.guest = if self
+            .page_ok("/html/amp/wlanbasic/WlanGuestWifiConfig.asp")
+            .await
+            .is_some()
+        {
+            Cap::Available
+        } else {
+            Cap::Unsupported
+        };
+        self.capabilities.mesh = if self
+            .page_ok("/html/amp/wlaninfo/easymeshTopo.asp")
+            .await
+            .is_some()
+        {
+            Cap::Available
+        } else {
+            Cap::Unsupported
+        };
+    }
+
+    pub async fn system(&self) -> AppResult<SystemStatus> {
+        let body = self
+            .page_ok("/html/ssmp/deviceinfo/deviceinfo.asp")
+            .await
+            .ok_or_else(|| AppError::new("SYSTEM_UNAVAILABLE", "Could not read modem status."))?;
+        let mut status = parse_system(&body);
+        if status.cpu_percent.is_none() && status.uptime_secs.is_none() {
+            let _ = self.get("/frame.asp").await;
+            if let Some(body) = self.page_ok("/html/ssmp/deviceinfo/deviceinfo.asp").await {
+                status = parse_system(&body);
+            }
+        }
+        Ok(status)
+    }
+
+    pub async fn wireless(&self) -> AppResult<Vec<WirelessRadio>> {
+        let mut radios = self
+            .page_ok("/html/amp/wlaninfo/wlaninfo.asp")
+            .await
+            .map(|body| parse_wlan(&body))
+            .unwrap_or_default();
+        if radios.is_empty() {
+            for path in [
+                "/html/amp/wlanbasic/WlanBasic.asp?2G",
+                "/html/amp/wlanbasic/WlanBasic.asp?5G",
+            ] {
+                if let Some(body) = self.page_ok(path).await {
+                    radios.extend(parse_wlan(&body));
+                }
+            }
+        }
+        radios.sort_by(|a, b| a.ssid.cmp(&b.ssid));
+        radios.dedup_by(|a, b| a.ssid == b.ssid);
+        if radios.is_empty() {
+            return Err(AppError::new("UNSUPPORTED", "Wireless is not available."));
+        }
+        Ok(radios)
+    }
+
+    pub async fn static_dhcp(&self) -> AppResult<Vec<DhcpLease>> {
+        let body = self
+            .page_ok("/html/bbsp/dhcpstatic/dhcpstatic.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Static DHCP is not available."))?;
+        Ok(parse_static_dhcp(&body))
+    }
+
+    pub async fn wan(&self) -> AppResult<WanStatus> {
+        let cfg = self.page_ok("/html/bbsp/wan/wan.asp").await;
+        let info = self.page_ok("/html/bbsp/waninfo/waninfo.asp").await;
+        let body = cfg
+            .as_deref()
+            .or(info.as_deref())
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "WAN status is not available."))?;
+        let ip = cfg
+            .as_deref()
+            .and_then(parse_wan_ip)
+            .or_else(|| info.as_deref().and_then(parse_wan_ip));
+        let dns = cfg.as_deref().and_then(parse_wan_dns);
+        let ddns = self
+            .page_ok("/html/bbsp/ddns/ddns.asp")
+            .await
+            .as_deref()
+            .and_then(parse_ddns)
+            .map(|(on, provider)| format!("{} · {provider}", if on { "on" } else { "off" }));
+        let ntp = self
+            .page_ok("/html/ssmp/sntp/sntp.asp")
+            .await
+            .as_deref()
+            .and_then(parse_ntp);
+        Ok(WanStatus {
+            connected: ip.is_some() || body.to_ascii_lowercase().contains("connected"),
+            ip,
+            dns,
+            ddns,
+            ntp,
+        })
+    }
+
+    pub async fn system_log(&self) -> AppResult<Vec<String>> {
+        let body = self
+            .page_ok("/html/ssmp/userlog/logview.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "System log is not available."))?;
+        let mut lines = parse_log_lines(&decode_js(&body));
+        if lines.len() < 2 {
+            for path in [
+                "/html/ssmp/userlog/logview.asp".to_string(),
+                "/frame.asp".to_string(),
+            ]
+            .into_iter()
+            .chain(log_fetch_paths(&body))
+            {
+                let url = if path.starts_with('/') {
+                    path
+                } else if path.starts_with("html/") {
+                    format!("/{path}")
+                } else {
+                    format!("/html/ssmp/userlog/{path}")
+                };
+                if let Ok(res) = self.get(&url).await {
+                    let extra = parse_log_lines(&decode_js(&res.body));
+                    if extra.len() > lines.len() {
+                        lines = extra;
+                    }
+                    if lines.len() >= 2 {
+                        break;
+                    }
+                }
+            }
+        }
+        let dated: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains(':') && l.chars().any(|c| c.is_ascii_digit()))
+            .cloned()
+            .collect();
+        if dated.len() >= 2 {
+            lines = dated;
+        }
+        if lines.is_empty() {
+            return Err(AppError::new(
+                "UNSUPPORTED",
+                "The modem log page did not include log lines.",
+            ));
+        }
+        Ok(lines)
+    }
+
+    pub async fn dmz(&self) -> AppResult<Option<String>> {
+        let body = self
+            .page_ok("/html/bbsp/dmz/dmz.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "DMZ is not available."))?;
+        Ok(parse_dmz_host(&body))
+    }
+
+    pub async fn optic(&self) -> AppResult<OpticStatus> {
+        let body = self
+            .page_ok("/html/amp/opticinfo/opticinfo.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Optical status is not available."))?;
+        let (link, tx, rx, temp) = parse_optic(&body)
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Optical values were not on the page."))?;
+        Ok(OpticStatus {
+            link,
+            tx_power: tx,
+            rx_power: rx,
+            temperature: temp,
+        })
+    }
+
+    pub async fn guest(&self) -> AppResult<GuestStatus> {
+        let body = self
+            .page_ok("/html/amp/wlanbasic/WlanGuestWifiConfig.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Guest Wi-Fi is not available."))?;
+        let (ssid, enabled) = parse_guest_ssid(&body)
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Guest SSID was not on the page."))?;
+        Ok(GuestStatus { ssid, enabled })
+    }
+
+    pub async fn dhcp(&self) -> AppResult<Vec<DhcpLease>> {
+        let mut leases: Vec<DhcpLease> = self
+            .devices()
+            .await?
+            .into_iter()
+            .map(|d| DhcpLease {
+                mac: d.mac,
+                ip: d.ip,
+                hostname: if d.hostname.is_empty() {
+                    d.name
+                } else {
+                    d.hostname
+                },
+                expires: None,
+            })
+            .collect();
+        if let Some(body) = self.page_ok("/html/bbsp/dhcpinfo/dhcpinfo.asp").await {
+            leases.extend(parse_dhcp_pools(&body));
+        }
+        if let Ok(reserved) = self.static_dhcp().await {
+            leases.extend(reserved);
+        }
+        Ok(leases)
+    }
+
+    pub async fn firewall(&self) -> AppResult<Vec<FirewallRule>> {
+        let body = self
+            .page_ok("/html/bbsp/firewalllevel/firewalllevelviettela2.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Firewall is not available."))?;
+        parse_firewall_level(&body)
+            .map(|rule| vec![rule])
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Firewall level was not on the page."))
+    }
+
+    pub async fn port_forwards(&self) -> AppResult<Vec<PortForward>> {
+        if let Some(body) = self.page_ok("/html/bbsp/upnp/upnp.asp").await {
+            let maps = parse_upnp_maps(&body);
+            if !maps.is_empty() {
+                return Ok(maps);
+            }
+        }
+        if let Some(body) = self.page_ok("/html/bbsp/dmz/dmz.asp").await {
+            let maps = parse_port_maps(&body);
+            if !maps.is_empty() {
+                return Ok(maps);
+            }
+        }
+        let body = self
+            .page_ok("/html/bbsp/portmapping/portmapping.asp")
+            .await
+            .or(self.page_ok("/html/bbsp/upnp/upnp.asp").await)
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Port forward is not available."))?;
+        let mut maps = parse_port_maps(&body);
+        maps.extend(parse_upnp_maps(&body));
+        Ok(maps)
+    }
+
+    pub async fn parental(&self) -> AppResult<ParentalState> {
+        let body = self
+            .page_ok("/html/bbsp/parentalctrl/parentalctrlstatus.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Parental control is not available."))?;
+        let enabled = parse_parental_enabled(&body).ok_or_else(|| {
+            AppError::new("UNSUPPORTED", "Parental control state was not on the page.")
+        })?;
+        Ok(ParentalState { enabled })
     }
 
     pub async fn destinations(&mut self) -> Destinations {

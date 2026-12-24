@@ -262,6 +262,47 @@ pub struct LogEntry {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemStatus {
+    pub cpu_percent: Option<u32>,
+    pub uptime_secs: Option<u64>,
+    pub memory_used_kb: Option<u64>,
+    pub memory_total_kb: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParentalState {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WanStatus {
+    pub ip: Option<String>,
+    pub connected: bool,
+    pub dns: Option<String>,
+    pub ddns: Option<String>,
+    pub ntp: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpticStatus {
+    pub link: String,
+    pub tx_power: String,
+    pub rx_power: String,
+    pub temperature: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestStatus {
+    pub ssid: String,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {

@@ -493,6 +493,71 @@ impl OpenWrtState {
         Ok(out)
     }
 
+    pub async fn system(&self) -> AppResult<SystemStatus> {
+        let info = self.ubus("system", "info", json!({})).await?;
+        let row = info.as_array().and_then(|a| a.get(1)).unwrap_or(&info);
+        Ok(SystemStatus {
+            cpu_percent: None,
+            uptime_secs: row.get("uptime").and_then(|v| v.as_u64()),
+            memory_used_kb: row
+                .pointer("/memory/total")
+                .and_then(|v| v.as_u64())
+                .zip(row.pointer("/memory/free").and_then(|v| v.as_u64()))
+                .map(|(total, free)| total.saturating_sub(free) / 1024),
+            memory_total_kb: row
+                .pointer("/memory/total")
+                .and_then(|v| v.as_u64())
+                .map(|n| n / 1024),
+        })
+    }
+
+    pub async fn wan(&self) -> AppResult<WanStatus> {
+        let dump = self.ubus("network.interface", "dump", json!({})).await?;
+        let mut ip = None;
+        let mut dns = None;
+        if let Some(ifaces) = dump
+            .as_array()
+            .and_then(|a| a.get(1))
+            .and_then(|v| v.get("interface"))
+            .and_then(|v| v.as_array())
+        {
+            for iface in ifaces {
+                let name = iface
+                    .get("interface")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !name.contains("wan") {
+                    continue;
+                }
+                if ip.is_none() {
+                    ip = iface
+                        .pointer("/ipv4-address/0/address")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                }
+                if dns.is_none() {
+                    dns = iface
+                        .get("dns-server")
+                        .and_then(|v| v.as_array())
+                        .map(|rows| {
+                            rows.iter()
+                                .filter_map(|v| v.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .filter(|s| !s.is_empty());
+                }
+            }
+        }
+        Ok(WanStatus {
+            connected: ip.is_some(),
+            ip,
+            dns,
+            ddns: None,
+            ntp: None,
+        })
+    }
+
     pub async fn system_log(&self) -> AppResult<Vec<String>> {
         let log = self
             .ubus("luci-rpc", "getSystemLog", json!({}))
@@ -511,6 +576,16 @@ impl OpenWrtState {
     pub async fn kick(&mut self, mac: &str, protected: &[String]) -> AppResult<()> {
         let mac = norm_mac(mac);
         if protected.iter().any(|m| m == &mac) {
+            return Err(AppError::new(
+                "DEVICE_PROTECTED",
+                "Thiết bị ưu tiên không bị kick.",
+            ));
+        }
+        if let Ok(devices) = self.devices().await
+            && devices
+                .iter()
+                .any(|d| d.mac == mac && crate::lan::is_host_identity(&d.mac, &d.ip))
+        {
             return Err(AppError::new(
                 "DEVICE_PROTECTED",
                 "Thiết bị ưu tiên không bị kick.",

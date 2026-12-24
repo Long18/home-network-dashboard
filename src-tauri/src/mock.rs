@@ -20,6 +20,7 @@ impl MockState {
     pub fn openwrt() -> Self {
         let mut s = Self::new("mock-openwrt");
         s.devices[0].port_type = "wifi".into();
+        s.devices[0].ssid = Some("Home".into());
         s
     }
 
@@ -29,9 +30,86 @@ impl MockState {
             authenticated: false,
             username: None,
             devices: vec![
-                demo_device("02:00:00:00:00:01", "192.0.2.10", "lab-pc", "ETH", true),
-                demo_device("02:00:00:00:00:02", "192.0.2.11", "lab-phone", "WIFI", true),
-                demo_device("02:00:00:00:00:03", "192.0.2.12", "lab-tv", "ETH", false),
+                demo_device(
+                    "02:00:00:00:00:01",
+                    "192.0.2.10",
+                    "lab-pc",
+                    "ETH",
+                    true,
+                    None,
+                ),
+                demo_device(
+                    "02:00:00:00:00:02",
+                    "192.0.2.11",
+                    "lab-phone",
+                    "WIFI",
+                    true,
+                    Some("Home"),
+                ),
+                demo_device(
+                    "02:00:00:00:00:03",
+                    "192.0.2.12",
+                    "lab-tv",
+                    "ETH",
+                    false,
+                    None,
+                ),
+                demo_device(
+                    "02:00:00:00:00:04",
+                    "192.0.2.13",
+                    "MacBook-Pro",
+                    "WIFI",
+                    true,
+                    Some("Home"),
+                ),
+                demo_device(
+                    "02:00:00:00:00:05",
+                    "192.0.2.14",
+                    "iPhone-15",
+                    "WIFI",
+                    true,
+                    Some("Home"),
+                ),
+                demo_device(
+                    "02:00:00:00:00:06",
+                    "192.0.2.15",
+                    "Kitchen-Camera",
+                    "WIFI",
+                    true,
+                    Some("Home"),
+                ),
+                demo_device(
+                    "02:00:00:00:00:07",
+                    "192.0.2.16",
+                    "Office-Printer",
+                    "ETH",
+                    true,
+                    None,
+                ),
+                demo_device(
+                    "02:00:00:00:00:08",
+                    "192.0.2.17",
+                    "Guest-Pixel",
+                    "WIFI",
+                    true,
+                    Some("Guest"),
+                ),
+                demo_device(
+                    "02:00:00:00:00:09",
+                    "192.0.2.18",
+                    "Living-TV",
+                    "WIFI",
+                    true,
+                    Some("Home"),
+                ),
+                demo_device(
+                    "02:00:00:00:00:0a",
+                    "192.0.2.19",
+                    "Home-NAS",
+                    "ETH",
+                    true,
+                    None,
+                ),
             ],
             blocked: vec![],
             qos: QosState {
@@ -66,6 +144,15 @@ impl MockState {
             let mut c = Capabilities::huawei_base();
             c.kick = Cap::Available;
             c.destinations = Cap::Unsupported;
+            c.wireless = Cap::Available;
+            c.dhcp = Cap::Available;
+            c.parental = Cap::Available;
+            c.firewall = Cap::Available;
+            c.guest = Cap::Available;
+            c.port_forward = Cap::Available;
+            c.wan_traffic = Cap::Available;
+            c.system_log = Cap::Available;
+            c.mesh = Cap::Available;
             c
         }
     }
@@ -133,6 +220,17 @@ impl MockState {
                 "Thiết bị ưu tiên không bị chặn.",
             ));
         }
+        if block
+            && self
+                .devices
+                .iter()
+                .any(|d| d.mac == mac && crate::lan::is_host_identity(&d.mac, &d.ip))
+        {
+            return Err(AppError::new(
+                "DEVICE_PROTECTED",
+                "Thiết bị ưu tiên không bị chặn.",
+            ));
+        }
         if self.kind == "mock-openwrt" {
             return Err(AppError::new(
                 "UNSUPPORTED",
@@ -157,6 +255,16 @@ impl MockState {
                 "Thiết bị ưu tiên không bị kick.",
             ));
         }
+        if self
+            .devices
+            .iter()
+            .any(|d| d.mac == mac && crate::lan::is_host_identity(&d.mac, &d.ip))
+        {
+            return Err(AppError::new(
+                "DEVICE_PROTECTED",
+                "Thiết bị ưu tiên không bị kick.",
+            ));
+        }
         if let Some(dev) = self.devices.iter_mut().find(|d| d.mac == mac) {
             dev.online = false;
             dev.status = "Offline".into();
@@ -176,8 +284,16 @@ impl MockState {
             } else {
                 "PPPoE".into()
             },
-            upload_mbps: if warmup { None } else { Some(1.2) },
-            download_mbps: if warmup { None } else { Some(8.4) },
+            upload_mbps: if warmup {
+                None
+            } else {
+                Some(1.1 + ((self.traffic_tick % 5) as f64) * 0.15)
+            },
+            download_mbps: if warmup {
+                None
+            } else {
+                Some(7.2 + ((self.traffic_tick % 7) as f64) * 0.35)
+            },
             warmup,
             window_seconds: if warmup { None } else { Some(2.0) },
             sent: 1000 * self.traffic_tick,
@@ -228,7 +344,14 @@ impl MockState {
     }
 }
 
-fn demo_device(mac: &str, ip: &str, name: &str, port: &str, online: bool) -> Device {
+fn demo_device(
+    mac: &str,
+    ip: &str,
+    name: &str,
+    port: &str,
+    online: bool,
+    ssid: Option<&str>,
+) -> Device {
     Device {
         id: mac.into(),
         ip: ip.into(),
@@ -244,7 +367,7 @@ fn demo_device(mac: &str, ip: &str, name: &str, port: &str, online: bool) -> Dev
         last_seen: String::new(),
         name: name.into(),
         hostname: name.into(),
-        ssid: None,
+        ssid: ssid.map(str::to_string),
         online,
         blocked: false,
         protected: false,
@@ -261,7 +384,7 @@ mod tests {
         let mut mock = MockState::huawei();
         mock.login("demo", "demo").unwrap();
         let devices = mock.devices().unwrap();
-        assert_eq!(devices.len(), 3);
+        assert_eq!(devices.len(), 10);
         assert!(devices.iter().any(|d| d.mac == "02:00:00:00:00:01"));
         let dest = mock.destinations().unwrap();
         assert_eq!(dest.capability, Cap::Unsupported);

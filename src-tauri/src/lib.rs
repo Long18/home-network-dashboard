@@ -10,7 +10,7 @@ mod update;
 
 use crate::error::{AppError, AppResult};
 use crate::huawei::HuaweiState;
-use crate::lan::local_macs;
+use crate::lan::{is_host_identity, local_macs};
 use crate::mock::MockState;
 use crate::models::*;
 use crate::openwrt::OpenWrtState;
@@ -63,7 +63,7 @@ fn apply_local(inner: &Inner, mut devices: Vec<Device>) -> Vec<Device> {
         if let Some(nick) = inner.store.nicknames.get(&d.mac) {
             d.name = nick.clone();
         }
-        d.protected = protected.iter().any(|m| m == &d.mac);
+        d.protected = protected.iter().any(|m| m == &d.mac) || is_host_identity(&d.mac, &d.ip);
     }
     devices
 }
@@ -763,22 +763,217 @@ async fn get_destinations(state: State<'_, AppState>) -> Result<Destinations, St
 }
 
 #[tauri::command]
-async fn get_wireless(state: State<'_, AppState>) -> Result<Vec<WirelessRadio>, String> {
+async fn get_system(state: State<'_, AppState>) -> Result<SystemStatus, String> {
+    let kind = {
+        let inner = state.inner.lock().await;
+        match &inner.backend {
+            Backend::Huawei(h) if h.session.is_some() => 1,
+            Backend::Mock(m) if m.authenticated => 0,
+            Backend::OpenWrt(o) if o.token.is_some() => 2,
+            _ => 3,
+        }
+    };
+    match kind {
+        1 => {
+            let hw = take_huawei(&state).await?;
+            let result = hw.system().await.map_err(map_err);
+            put_huawei(&state, hw).await;
+            result
+        }
+        0 => Ok(SystemStatus {
+            cpu_percent: Some(18),
+            uptime_secs: Some(90_061),
+            memory_used_kb: Some(180_000),
+            memory_total_kb: Some(512_000),
+        }),
+        2 => {
+            let inner = state.inner.lock().await;
+            match &inner.backend {
+                Backend::OpenWrt(o) => o.system().await.map_err(map_err),
+                _ => Ok(SystemStatus::default()),
+            }
+        }
+        _ => Ok(SystemStatus::default()),
+    }
+}
+
+#[tauri::command]
+async fn get_parental(state: State<'_, AppState>) -> Result<ParentalState, String> {
     let inner = state.inner.lock().await;
     match &inner.backend {
-        Backend::Mock(m) if m.kind == "mock-openwrt" && m.authenticated => {
-            Ok(vec![WirelessRadio {
-                id: "radio0".into(),
-                ssid: "demo-lan".into(),
-                enabled: true,
-                channel: Some(36),
-                encryption: Some("psk2".into()),
-            }])
+        Backend::Mock(m) if m.kind == "mock-huawei" && m.authenticated => {
+            Ok(ParentalState { enabled: false })
         }
-        Backend::OpenWrt(o) => o.wireless().await.map_err(map_err),
+        Backend::Huawei(_) => {
+            drop(inner);
+            let hw = take_huawei(&state).await?;
+            let result = hw.parental().await.map_err(map_err);
+            put_huawei(&state, hw).await;
+            result
+        }
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
-            "Wireless không khả dụng.",
+            "Parental control is not available.",
+        ))),
+    }
+}
+
+#[tauri::command]
+async fn get_static_dhcp(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, String> {
+    let live = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Huawei(h) if h.session.is_some()
+    );
+    if live {
+        let hw = take_huawei(&state).await?;
+        let result = hw.static_dhcp().await.map_err(map_err);
+        put_huawei(&state, hw).await;
+        return result;
+    }
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(vec![DhcpLease {
+            mac: "02:00:00:00:00:04".into(),
+            ip: "192.0.2.13".into(),
+            hostname: "MacBook-Pro".into(),
+            expires: None,
+        }]);
+    }
+    Ok(vec![])
+}
+
+#[tauri::command]
+async fn get_wan(state: State<'_, AppState>) -> Result<WanStatus, String> {
+    let live = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Huawei(h) if h.session.is_some()
+    );
+    if live {
+        let hw = take_huawei(&state).await?;
+        let result = hw.wan().await.map_err(map_err);
+        put_huawei(&state, hw).await;
+        return result;
+    }
+    let openwrt = matches!(
+        &state.inner.lock().await.backend,
+        Backend::OpenWrt(o) if o.token.is_some()
+    );
+    if openwrt {
+        let inner = state.inner.lock().await;
+        return match &inner.backend {
+            Backend::OpenWrt(o) => o.wan().await.map_err(map_err),
+            _ => unreachable!(),
+        };
+    }
+    Ok(WanStatus {
+        ip: Some("192.0.2.1".into()),
+        connected: true,
+        dns: Some("192.0.2.53".into()),
+        ddns: Some("off · demo".into()),
+        ntp: Some("time.example".into()),
+    })
+}
+
+#[tauri::command]
+async fn get_dmz(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let live = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Huawei(h) if h.session.is_some()
+    );
+    if live {
+        let hw = take_huawei(&state).await?;
+        let result = hw.dmz().await.map_err(map_err);
+        put_huawei(&state, hw).await;
+        return result;
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+async fn get_optic(state: State<'_, AppState>) -> Result<OpticStatus, String> {
+    let live = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Huawei(h) if h.session.is_some()
+    );
+    if live {
+        let hw = take_huawei(&state).await?;
+        let result = hw.optic().await.map_err(map_err);
+        put_huawei(&state, hw).await;
+        return result;
+    }
+    Ok(OpticStatus {
+        link: "Up".into(),
+        tx_power: "2.0".into(),
+        rx_power: "-18.0".into(),
+        temperature: "40".into(),
+    })
+}
+
+#[tauri::command]
+async fn get_guest(state: State<'_, AppState>) -> Result<GuestStatus, String> {
+    let live = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Huawei(h) if h.session.is_some()
+    );
+    if live {
+        let hw = take_huawei(&state).await?;
+        let result = hw.guest().await.map_err(map_err);
+        put_huawei(&state, hw).await;
+        return result;
+    }
+    Ok(GuestStatus {
+        ssid: "Guest".into(),
+        enabled: true,
+    })
+}
+
+#[tauri::command]
+async fn get_wireless(state: State<'_, AppState>) -> Result<Vec<WirelessRadio>, String> {
+    let kind = {
+        let inner = state.inner.lock().await;
+        match &inner.backend {
+            Backend::Mock(m) if m.authenticated => 0,
+            Backend::Huawei(h) if h.session.is_some() => 1,
+            Backend::OpenWrt(_) => 2,
+            _ => 3,
+        }
+    };
+    match kind {
+        0 => Ok(vec![
+            WirelessRadio {
+                id: "wlan-home".into(),
+                ssid: "Home".into(),
+                enabled: true,
+                channel: Some(6),
+                encryption: Some("WPA2".into()),
+            },
+            WirelessRadio {
+                id: "wlan-guest".into(),
+                ssid: "Guest".into(),
+                enabled: true,
+                channel: Some(36),
+                encryption: Some("WPA2".into()),
+            },
+        ]),
+        1 => {
+            let hw = take_huawei(&state).await?;
+            let result = hw.wireless().await.map_err(map_err);
+            put_huawei(&state, hw).await;
+            result
+        }
+        2 => {
+            let inner = state.inner.lock().await;
+            match &inner.backend {
+                Backend::OpenWrt(o) => o.wireless().await.map_err(map_err),
+                _ => unreachable!(),
+            }
+        }
+        _ => Err(map_err(AppError::new(
+            "UNSUPPORTED",
+            "Wireless is not available.",
         ))),
     }
 }
@@ -797,10 +992,17 @@ async fn get_dhcp(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, String> 
                 expires: None,
             })
             .collect()),
+        Backend::Huawei(_) => {
+            drop(inner);
+            let hw = take_huawei(&state).await?;
+            let result = hw.dhcp().await.map_err(map_err);
+            put_huawei(&state, hw).await;
+            result
+        }
         Backend::OpenWrt(o) => o.dhcp().await.map_err(map_err),
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
-            "DHCP không khả dụng.",
+            "DHCP is not available.",
         ))),
     }
 }
@@ -809,15 +1011,27 @@ async fn get_dhcp(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, String> 
 async fn get_firewall(state: State<'_, AppState>) -> Result<Vec<FirewallRule>, String> {
     let inner = state.inner.lock().await;
     match &inner.backend {
-        Backend::Mock(m) if m.kind == "mock-openwrt" && m.authenticated => Ok(vec![FirewallRule {
+        Backend::Mock(m) if m.authenticated && m.kind == "mock-openwrt" => Ok(vec![FirewallRule {
             name: "Allow-DHCP".into(),
             target: "ACCEPT".into(),
             enabled: true,
         }]),
+        Backend::Mock(m) if m.authenticated => Ok(vec![FirewallRule {
+            name: "Firewall level".into(),
+            target: "Demo".into(),
+            enabled: true,
+        }]),
+        Backend::Huawei(_) => {
+            drop(inner);
+            let hw = take_huawei(&state).await?;
+            let result = hw.firewall().await.map_err(map_err);
+            put_huawei(&state, hw).await;
+            result
+        }
         Backend::OpenWrt(o) => o.firewall().await.map_err(map_err),
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
-            "Firewall không khả dụng.",
+            "Firewall is not available.",
         ))),
     }
 }
@@ -826,11 +1040,18 @@ async fn get_firewall(state: State<'_, AppState>) -> Result<Vec<FirewallRule>, S
 async fn get_port_forwards(state: State<'_, AppState>) -> Result<Vec<PortForward>, String> {
     let inner = state.inner.lock().await;
     match &inner.backend {
-        Backend::Mock(m) if m.kind == "mock-openwrt" && m.authenticated => Ok(vec![]),
+        Backend::Mock(m) if m.authenticated => Ok(vec![]),
+        Backend::Huawei(_) => {
+            drop(inner);
+            let hw = take_huawei(&state).await?;
+            let result = hw.port_forwards().await.map_err(map_err);
+            put_huawei(&state, hw).await;
+            result
+        }
         Backend::OpenWrt(o) => o.port_forwards().await.map_err(map_err),
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
-            "Port forward không khả dụng.",
+            "Port forward is not available.",
         ))),
     }
 }
@@ -839,8 +1060,13 @@ async fn get_port_forwards(state: State<'_, AppState>) -> Result<Vec<PortForward
 async fn get_system_log(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let inner = state.inner.lock().await;
     match &inner.backend {
-        Backend::Mock(m) if m.kind == "mock-openwrt" && m.authenticated => {
-            Ok(vec!["demo: openwrt mock log".into()])
+        Backend::Mock(m) if m.authenticated => Ok(vec!["demo: session log line".into()]),
+        Backend::Huawei(_) => {
+            drop(inner);
+            let hw = take_huawei(&state).await?;
+            let result = hw.system_log().await.map_err(map_err);
+            put_huawei(&state, hw).await;
+            result
         }
         Backend::OpenWrt(o) => o.system_log().await.map_err(map_err),
         _ => Err(map_err(AppError::new(
@@ -936,6 +1162,13 @@ pub fn run() {
             set_qos,
             get_traffic,
             get_destinations,
+            get_system,
+            get_parental,
+            get_static_dhcp,
+            get_wan,
+            get_optic,
+            get_guest,
+            get_dmz,
             get_wireless,
             get_dhcp,
             get_firewall,

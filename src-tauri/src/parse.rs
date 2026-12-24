@@ -1,5 +1,6 @@
 use crate::models::{
-    Destination, Device, LoginLock, MacFilter, MacFilterEntry, QosRule, QosState, TrafficSample,
+    Destination, Device, DhcpLease, FirewallRule, LoginLock, MacFilter, MacFilterEntry,
+    PortForward, QosRule, QosState, SystemStatus, TrafficSample, WirelessRadio,
 };
 use regex::Regex;
 use std::sync::OnceLock;
@@ -334,14 +335,285 @@ pub fn destination_source(body: &str) -> Option<&'static str> {
     if session && !parse_session_destinations(body).is_empty() {
         return Some("session");
     }
-    let dns = lower.contains("dnsquery")
-        || lower.contains("dns_query")
-        || lower.contains("qname")
-        || (lower.contains("dns") && (lower.contains("query") || lower.contains("domain")));
+    let dns = lower.contains("dnsquery") || lower.contains("dns_query") || lower.contains("qname");
     if dns && !parse_dns_hosts(body).is_empty() {
         return Some("dns");
     }
     None
+}
+
+pub fn parse_system(body: &str) -> SystemStatus {
+    let cpu = Regex::new(r#"var cpuUsed\s*=\s*['"](\d+)\s*%['"]"#)
+        .ok()
+        .and_then(|r| r.captures(body))
+        .and_then(|c| c[1].parse().ok());
+    let uptime = Regex::new(r#"var dev_uptime\s*=\s*['"](\d+)['"]"#)
+        .ok()
+        .and_then(|r| {
+            r.captures_iter(body)
+                .find_map(|c| c[1].parse::<u64>().ok().filter(|n| *n > 0))
+        });
+    SystemStatus {
+        cpu_percent: cpu,
+        uptime_secs: uptime,
+        memory_used_kb: None,
+        memory_total_kb: None,
+    }
+}
+
+pub fn parse_wlan(body: &str) -> Vec<WirelessRadio> {
+    let mut out = Vec::new();
+    for cap in Regex::new(r"new stWlan\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 14 {
+            continue;
+        }
+        let ssid = a[3].clone();
+        if ssid.is_empty() {
+            continue;
+        }
+        let enabled = !matches!(
+            a[1].to_ascii_lowercase().as_str(),
+            "0" | "false" | "disable" | "disabled" | "off"
+        );
+        out.push(WirelessRadio {
+            id: if a[0].is_empty() {
+                ssid.clone()
+            } else {
+                a[0].clone()
+            },
+            ssid,
+            enabled,
+            channel: a[13].parse().ok(),
+            encryption: if a[4].is_empty() {
+                None
+            } else {
+                Some(a[4].clone())
+            },
+        });
+    }
+    out
+}
+
+pub fn parse_dhcp_pools(body: &str) -> Vec<DhcpLease> {
+    let mut out = Vec::new();
+    for cap in Regex::new(r"new MainDhcpInfo\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 4 {
+            continue;
+        }
+        out.push(DhcpLease {
+            mac: String::new(),
+            ip: format!("{} – {}", a[2], a[3]),
+            hostname: "DHCP pool".into(),
+            expires: None,
+        });
+    }
+    out
+}
+
+pub fn parse_static_dhcp(body: &str) -> Vec<DhcpLease> {
+    let mut out = Vec::new();
+    for cap in Regex::new(r"new stDhcp\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 4 || !valid_mac(&norm_mac(&a[3])) || !valid_ipv4(&a[2]) {
+            continue;
+        }
+        out.push(DhcpLease {
+            mac: norm_mac(&a[3]),
+            ip: a[2].clone(),
+            hostname: "Reserved".into(),
+            expires: None,
+        });
+    }
+    out
+}
+
+pub fn parse_upnp_maps(body: &str) -> Vec<PortForward> {
+    let mut out = Vec::new();
+    for cap in Regex::new(r"new stUpnpPortMapping\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 7 {
+            continue;
+        }
+        out.push(PortForward {
+            name: a.get(7).cloned().unwrap_or_else(|| "UPnP".into()),
+            proto: a[5].clone(),
+            src_dport: a[3].clone(),
+            dest_ip: a[6].clone(),
+            dest_port: a[4].clone(),
+            enabled: !matches!(a[0].as_str(), "0" | "false"),
+        });
+    }
+    out
+}
+
+pub fn parse_optic(body: &str) -> Option<(String, String, String, String)> {
+    let cap = Regex::new(r"new stOpticInfo\(([^)]*)\)")
+        .ok()?
+        .captures(body)?;
+    let a = js_args(&cap[1]);
+    if a.len() < 6 {
+        return None;
+    }
+    Some((a[1].clone(), a[2].clone(), a[3].clone(), a[5].clone()))
+}
+
+pub fn parse_guest_ssid(body: &str) -> Option<(String, bool)> {
+    parse_wlan(body)
+        .into_iter()
+        .find(|r| r.ssid.to_ascii_lowercase().contains("guest") || !r.ssid.is_empty())
+        .map(|r| (r.ssid, r.enabled))
+}
+
+pub fn parse_wan_ip(body: &str) -> Option<String> {
+    let body = decode_js(body);
+    let body = body.as_str();
+    let re = Regex::new(
+        r#"(?:ExternalIPAddress|IPv4IPAddress|wanIp|WANIPAddress)\s*={1,3}\s*['"](\d{1,3}(?:\.\d{1,3}){3})['"]"#,
+    )
+    .ok()?;
+    let mut fallback = None;
+    for cap in re.captures_iter(body) {
+        let ip = cap[1].to_string();
+        if ip == "0.0.0.0" || !valid_ipv4(&ip) {
+            continue;
+        }
+        let at = cap.get(0)?.start();
+        let window = &body[at.saturating_sub(500)..(at + 240).min(body.len())];
+        if window.contains("INTERNET") {
+            return Some(ip);
+        }
+        if fallback.is_none() {
+            fallback = Some(ip);
+        }
+    }
+    fallback
+}
+
+pub fn parse_wan_dns(body: &str) -> Option<String> {
+    let body = decode_js(body);
+    let re = Regex::new(r#"DNSServers\s*={1,3}\s*['"]([^'"]+)['"]"#).ok()?;
+    re.captures_iter(&body).find_map(|c| {
+        let dns = c[1].to_string();
+        dns.split([',', ' ']).any(valid_ipv4).then_some(dns)
+    })
+}
+
+pub fn parse_ddns(body: &str) -> Option<(bool, String)> {
+    let cap = Regex::new(r"new stDdns\(([^)]*)\)").ok()?.captures(body)?;
+    let a = js_args(&cap[1]);
+    if a.len() < 3 {
+        return None;
+    }
+    Some((!matches!(a[1].as_str(), "0" | "" | "false"), a[2].clone()))
+}
+
+pub fn parse_ntp(body: &str) -> Option<String> {
+    let cap = Regex::new(r"new stTimeInfo\(([^)]*)\)")
+        .ok()?
+        .captures(body)?;
+    let a = js_args(&cap[1]);
+    let servers: Vec<_> = a.into_iter().filter(|v| v.contains('.')).collect();
+    (!servers.is_empty()).then(|| servers.join(", "))
+}
+
+pub fn parse_dmz_host(body: &str) -> Option<String> {
+    let cap = Regex::new(r"new stDMZInfo\(([^)]*)\)")
+        .ok()?
+        .captures(body)?;
+    let a = js_args(&cap[1]);
+    a.into_iter().find(|v| valid_ipv4(v))
+}
+
+pub fn parse_log_lines(body: &str) -> Vec<String> {
+    let text = if let Some(start) = body.find("<textarea") {
+        let rest = &body[start..];
+        let inner = rest.find('>').map(|i| &rest[i + 1..]).unwrap_or("");
+        inner
+            .split("</textarea>")
+            .next()
+            .unwrap_or("")
+            .replace("\r\n", "\n")
+    } else {
+        body.replace("\r\n", "\n")
+    };
+    text.lines()
+        .map(str::trim)
+        .filter(|l| l.len() > 8 && !l.starts_with('<') && !l.starts_with("function "))
+        .take(120)
+        .map(decode_js)
+        .collect()
+}
+
+pub fn log_fetch_paths(body: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok(re) = Regex::new(r#"['"]([^'"]*log[^'"]*\.cgi[^'"]*)['"]"#) else {
+        return out;
+    };
+    for cap in re.captures_iter(body) {
+        let path = cap[1].trim_start_matches('.').to_string();
+        if !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+pub fn parse_parental_enabled(body: &str) -> Option<bool> {
+    let re = Regex::new(r"var parentCtrlEnable\s*=\s*'([^']*)'").ok()?;
+    let value = re.captures(body)?.get(1)?.as_str();
+    Some(matches!(value, "1" | "true" | "TRUE" | "Enable"))
+}
+
+pub fn parse_firewall_level(body: &str) -> Option<FirewallRule> {
+    let re = Regex::new(
+        r#"(?:var\s+)?(?:FltsecLevel|firewallLevel|WebDisplayLevel|FltsecLevelx)\s*=\s*['"]?([A-Za-z0-9_-]+)"#,
+    )
+    .ok()?;
+    let level = re.captures(body)?.get(1)?.as_str().to_string();
+    if level.is_empty() {
+        return None;
+    }
+    Some(FirewallRule {
+        name: "Firewall level".into(),
+        target: level,
+        enabled: true,
+    })
+}
+
+pub fn parse_port_maps(body: &str) -> Vec<PortForward> {
+    let mut out = Vec::new();
+    for cap in Regex::new(r"new (?:stPortMap|PortMapping|stPortMapping)\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 4 {
+            continue;
+        }
+        out.push(PortForward {
+            name: a.first().cloned().unwrap_or_default(),
+            proto: a.get(1).cloned().unwrap_or_default(),
+            src_dport: a.get(2).cloned().unwrap_or_default(),
+            dest_ip: a.get(3).cloned().unwrap_or_default(),
+            dest_port: a.get(4).cloned().unwrap_or_default(),
+            enabled: true,
+        });
+    }
+    out
 }
 
 pub fn parse_destination_source(body: &str) -> Vec<Destination> {
@@ -508,6 +780,8 @@ mod tests {
         let html = "<html><script>var ProductName='HG8041X6';</script><a href='waninfo.asp'>status.asp</a> example.com</html>";
         assert!(destination_source(html).is_none());
         assert!(parse_destination_source(html).is_empty());
+        let wan = "WAN DNS domain example.com dns server 192.0.2.1";
+        assert!(destination_source(wan).is_none());
     }
 
     #[test]
@@ -519,6 +793,62 @@ mod tests {
             parse_destination_source(dns)
                 .iter()
                 .any(|d| d.host == "example.com")
+        );
+    }
+
+    #[test]
+    fn parses_system_cpu_and_uptime() {
+        let body = "var cpuUsed = '48%';\nvar dev_uptime = '206338';\nvar dev_uptime = '';\n";
+        let sys = parse_system(body);
+        assert_eq!(sys.cpu_percent, Some(48));
+        assert_eq!(sys.uptime_secs, Some(206338));
+        assert!(sys.memory_total_kb.is_none());
+    }
+
+    #[test]
+    fn parses_redacted_wlan_and_dhcp_pool() {
+        let wlan = "WlanInfo = new Array(new stWlan('IGD.WLAN1','1','Home','Home','WPA','','','AES','PSK','','','','','6','','11n','','','100','1','0','1','3','1'),null);";
+        let radios = parse_wlan(wlan);
+        assert_eq!(radios.len(), 1);
+        assert_eq!(radios[0].ssid, "Home");
+        assert_eq!(radios[0].channel, Some(6));
+        assert!(radios[0].enabled);
+        let dhcp = "var MainDhcpInfos = new Array(new MainDhcpInfo('LAN','1','192.0.2.2','192.0.2.254'),null);";
+        let pools = parse_dhcp_pools(dhcp);
+        assert_eq!(pools[0].ip, "192.0.2.2 – 192.0.2.254");
+        assert_eq!(
+            parse_parental_enabled("var parentCtrlEnable = '0';"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_firewall_level("var FltsecLevel = 'High';").map(|r| r.target),
+            Some("High".into())
+        );
+        let reserved = parse_static_dhcp("new stDhcp('LAN','1','192.0.2.10','02:00:00:00:00:01')");
+        assert_eq!(reserved[0].ip, "192.0.2.10");
+        let optic = parse_optic("new stOpticInfo('PON','Up','2.1','-18.4','3.3','42')").unwrap();
+        assert_eq!(optic.2, "-18.4");
+        assert_eq!(
+            parse_wan_ip("var ExternalIPAddress = '192.0.2.8';").as_deref(),
+            Some("192.0.2.8")
+        );
+        assert_eq!(
+            parse_wan_ip(
+                "if (Wan.ServiceList === 'INTERNET' && Wan.IPv4IPAddress === '192.0.2.9') {}"
+            )
+            .as_deref(),
+            Some("192.0.2.9")
+        );
+        assert_eq!(
+            parse_wan_ip(
+                r"Wan.IPv4IPAddress === '192\x2e0\x2e2\x2e11' && Wan.ServiceList === 'INTERNET'"
+            )
+            .as_deref(),
+            Some("192.0.2.11")
+        );
+        assert_eq!(
+            parse_ddns("new stDdns('','0','dyndns','','80','','members.dyndns.org');"),
+            Some((false, "dyndns".into()))
         );
     }
 

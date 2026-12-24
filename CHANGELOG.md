@@ -14,6 +14,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Keep OpenWrt capability screens visible, including Unsupported states
 - Fall back to the GitHub Releases page when the update API returns 403
 - Read host MACs via `/sbin/ifconfig` and leave Demo after logout
+- Show Huawei CPU, uptime, wireless, guest, WAN, optical, firewall, parental, and log pages when the modem exposes them
 
 ## [0.1.0] - 2026-12-24
 

@@ -15,6 +15,8 @@ Capability is detected at runtime, not assumed from the model name.
 ## Reads
 
 - Device list: name, IP, MAC, port type, online/offline
+- Huawei status: CPU percent and uptime when deviceinfo exposes them
+- Huawei wireless SSIDs, guest SSID, DHCP pools, static reservations, firewall level, parental on/off, WAN IP, DDNS, NTP, optical power, DMZ, and the user log page when those pages answer
 - Huawei MAC filter: enabled flag, allowlist vs denylist, current entries
 - Huawei QoS state and classification rules
 - WAN byte counters, sampled over time to estimate upload/download Mbps
@@ -40,7 +42,12 @@ Every mutation needs confirmation, then a read-back of router state.
 
 ## UX
 
-- Sidebar navigation, light/dark/auto
+- Layout follows UniWRT and UnTangled: icon sidebar, status header, Overview cards, visual Network Map, device rows, ⌘K search
+- Light/dark/auto, collapsible sidebar, login card
 - Destructive actions need a clear confirm
 - Status is text, not color alone
 - Empty, error, and unsupported-capability states are visible
+- CPU and uptime are shown when the Huawei status page exposes them
+- RAM stays Unsupported when the modem leaves memory counters empty
+- Wireless, guest, WAN, DHCP, firewall, parental, status, mesh, and system log are linked when the adapter can read those modem pages
+- Per-device speed, Wi-Fi signal, usage history, country traffic maps, and EasyMesh node names stay Unsupported or Not reported unless the adapter can read them

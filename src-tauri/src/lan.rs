@@ -120,6 +120,17 @@ pub fn join_url(base: &str, path: &str) -> String {
     format!("{}{}", base.trim_end_matches('/'), path)
 }
 
+fn keep_host_mac(mac: &str) -> bool {
+    crate::parse::valid_mac(mac) && mac != "00:00:00:00:00:00" && mac != "02:00:00:00:00:00"
+}
+
+fn push_mac(macs: &mut Vec<String>, raw: &str) {
+    let mac = crate::parse::norm_mac(raw);
+    if keep_host_mac(&mac) && !macs.contains(&mac) {
+        macs.push(mac);
+    }
+}
+
 pub fn local_macs() -> Vec<String> {
     #[cfg_attr(
         not(any(target_os = "macos", target_os = "windows")),
@@ -128,16 +139,25 @@ pub fn local_macs() -> Vec<String> {
     let mut macs = Vec::new();
     #[cfg(target_os = "macos")]
     {
-        // GUI apps often start without /sbin on PATH, so ifconfig must be absolute.
-        if let Ok(out) = std::process::Command::new("/sbin/ifconfig").output() {
+        // GUI apps see 02:00:00:00:00:00 from ifconfig; networksetup still returns the real MAC.
+        if let Ok(out) = std::process::Command::new("/usr/sbin/networksetup")
+            .arg("-listallhardwareports")
+            .output()
+        {
             let text = String::from_utf8_lossy(&out.stdout);
             for line in text.lines() {
-                let line = line.trim();
-                if let Some(rest) = line.strip_prefix("ether ") {
-                    let mac = crate::parse::norm_mac(rest.trim());
-                    if crate::parse::valid_mac(&mac) && !macs.contains(&mac) {
-                        macs.push(mac);
-                    }
+                if let Some(rest) = line.trim().strip_prefix("Ethernet Address:") {
+                    push_mac(&mut macs, rest);
+                }
+            }
+        }
+        if macs.is_empty()
+            && let Ok(out) = std::process::Command::new("/sbin/ifconfig").output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if let Some(rest) = line.trim().strip_prefix("ether ") {
+                    push_mac(&mut macs, rest);
                 }
             }
         }
@@ -158,13 +178,45 @@ pub fn local_macs() -> Vec<String> {
                         .replace('"', "")
                         .replace('-', ":"),
                 );
-                if crate::parse::valid_mac(&mac) && !macs.contains(&mac) {
-                    macs.push(mac);
-                }
+                push_mac(&mut macs, &mac);
             }
         }
     }
     macs
+}
+
+pub fn local_ipv4s() -> Vec<String> {
+    let mut ips = Vec::new();
+    #[cfg(target_os = "macos")]
+    let output = std::process::Command::new("/sbin/ifconfig").output();
+    #[cfg(target_os = "windows")]
+    let output = std::process::Command::new("ipconfig").output();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let output: Result<std::process::Output, std::io::Error> =
+        Err(std::io::Error::other("unsupported"));
+    if let Ok(out) = output {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let line = line.trim();
+            let raw = line
+                .strip_prefix("inet ")
+                .or_else(|| line.split("IPv4").nth(1).and_then(|s| s.split(':').nth(1)))
+                .unwrap_or("");
+            let ip = raw.split_whitespace().next().unwrap_or("").trim();
+            if let Ok(addr) = ip.parse::<Ipv4Addr>()
+                && is_private_v4(addr)
+                && !addr.is_loopback()
+                && !ips.iter().any(|x| x == ip)
+            {
+                ips.push(ip.to_string());
+            }
+        }
+    }
+    ips
+}
+
+pub fn is_host_identity(mac: &str, ip: &str) -> bool {
+    local_macs().iter().any(|m| m == mac) || local_ipv4s().iter().any(|x| x == ip)
 }
 
 #[cfg(test)]
@@ -179,5 +231,20 @@ mod tests {
         assert!(assert_lan_url("https://example.com").is_err());
         assert!(assert_lan_url("https://8.8.8.8").is_err());
         assert!(assert_lan_url("ftp://192.168.1.1").is_err());
+    }
+
+    #[test]
+    fn ignores_redacted_and_zero_macs() {
+        assert!(!keep_host_mac("02:00:00:00:00:00"));
+        assert!(!keep_host_mac("00:00:00:00:00:00"));
+        assert!(keep_host_mac("02:00:00:00:00:01"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_host_macs_are_not_redacted() {
+        let macs = local_macs();
+        assert!(macs.iter().all(|m| m != "02:00:00:00:00:00"));
+        assert!(!macs.is_empty());
     }
 }
