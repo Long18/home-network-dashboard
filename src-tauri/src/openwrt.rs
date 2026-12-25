@@ -509,6 +509,7 @@ impl OpenWrtState {
                 .pointer("/memory/total")
                 .and_then(|v| v.as_u64())
                 .map(|n| n / 1024),
+            ..SystemStatus::default()
         })
     }
 
@@ -557,6 +558,12 @@ impl OpenWrtState {
             dns,
             ddns: None,
             ntp: None,
+            mode: None,
+            vlan: None,
+            mtu: None,
+            uptime_secs: None,
+            ipv6: None,
+            ipv6_dns: None,
         })
     }
 

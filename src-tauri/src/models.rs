@@ -270,6 +270,14 @@ pub struct SystemStatus {
     pub memory_percent: Option<u32>,
     pub memory_used_kb: Option<u64>,
     pub memory_total_kb: Option<u64>,
+    pub hardware_version: Option<String>,
+    pub software_version: Option<String>,
+    pub vendor: Option<String>,
+    pub release_time: Option<String>,
+    pub serial: Option<String>,
+    pub ont_id: Option<String>,
+    pub ont_status: Option<String>,
+    pub pon_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -287,6 +295,12 @@ pub struct WanStatus {
     pub dns: Option<String>,
     pub ddns: Option<String>,
     pub ntp: Option<String>,
+    pub mode: Option<String>,
+    pub vlan: Option<u32>,
+    pub mtu: Option<u32>,
+    pub uptime_secs: Option<u64>,
+    pub ipv6: Option<String>,
+    pub ipv6_dns: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -296,6 +310,9 @@ pub struct WlanStation {
     pub rssi: Option<i32>,
     pub tx_rate: Option<u32>,
     pub rx_rate: Option<u32>,
+    pub noise: Option<i32>,
+    pub snr: Option<i32>,
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -305,6 +322,10 @@ pub struct EthPort {
     pub link: String,
     pub speed: String,
     pub duplex: String,
+    pub rx_errors: Option<u64>,
+    pub tx_errors: Option<u64>,
+    pub rx_bytes: Option<u64>,
+    pub tx_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -314,6 +335,23 @@ pub struct OpticStatus {
     pub tx_power: String,
     pub rx_power: String,
     pub temperature: String,
+    pub voltage: Option<String>,
+    pub bias: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshStatus {
+    pub enabled: bool,
+    pub ap_count: u32,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlgToggle {
+    pub name: String,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -386,6 +424,17 @@ pub struct HistorySeries {
     pub hours: u32,
     pub points: Vec<HistoryPoint>,
     pub note: Option<String>,
+    #[serde(default)]
+    pub ssid: Vec<NamedHistory>,
+    #[serde(default)]
+    pub lan: Vec<NamedHistory>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedHistory {
+    pub name: String,
+    pub points: Vec<HistoryPoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

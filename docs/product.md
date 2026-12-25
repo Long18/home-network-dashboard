@@ -9,8 +9,10 @@ Capability is detected at runtime, not assumed from the model name.
 - Talk to the router over the LAN only
 - Log in with the owner's router account
 - Keep the session cookie or ubus token in memory
+- After a successful login, keep the modem username and password in the OS keychain so the next launch can sign in once. Logout clears that entry. Never write the password to settings, logs, docs, or Git
 - Huawei firmware locks login after a small number of failed attempts (observed: 3). Surface remaining lock time. Post the password once as base64. Do not retry other encodings
 - UI never stores the password
+- Check GitHub Releases for a newer version. An installed build can download the matching asset, verify SHA256SUMS.txt, replace itself, and relaunch
 
 ## Reads
 
@@ -43,8 +45,9 @@ Every mutation needs confirmation, then a read-back of router state.
 ## UX
 
 - Vietnamese is the default language, with an English toggle
-- Eight destinations: Overview, Devices, Wi-Fi, Traffic, Internet, Protection, System, Settings
-- Light/dark/auto, command palette, login card
+- Sidebar pages: Overview, Network Map, Devices, Traffic, Blocked, Parental, Guest, Wi-Fi, Internet, DHCP, Firewall, QoS, Status, Mesh, Log, Settings
+- Status header with CPU, RAM, WAN rate, and uptime when those readings exist
+- Light/dark/auto, collapsible sidebar, command palette, login card
 - Destructive actions need a clear confirm
 - Status is text, not color alone
 - Empty, error, and unsupported-capability states are visible
@@ -52,5 +55,5 @@ Every mutation needs confirmation, then a read-back of router state.
 - RAM shows the modem memory percent when deviceinfo reports `memUsed`
 - Wireless, guest, WAN, DHCP, firewall, parental, status, mesh, and system log are linked when the adapter can read those modem pages
 - Wi-Fi signal and PHY link rate come from the associated-station table when that page answers
-- Per-device internet traffic stays unsupported. Usage history is recorded only while the app is open. Per-SSID counters are shown only when `wlaninfo.asp` exposes `stPacketInfo`
+- Per-device internet traffic stays unsupported. Usage history is recorded while the app process is running; closing the window hides it. Per-SSID and per-LAN-port trends use the modem counters when those pages expose them
 - EasyMesh node names stay unsupported unless a later crawl confirms the page

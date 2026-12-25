@@ -11,6 +11,7 @@ mod openwrt;
 mod parse;
 mod store;
 mod update;
+mod vault;
 
 pub use discover::{DiscoverReport, run as discover_router};
 
@@ -23,7 +24,11 @@ use crate::openwrt::OpenWrtState;
 use crate::store::LocalStore;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{Manager, State};
+use tauri::{
+    Manager, State,
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 pub(crate) enum Backend {
@@ -48,6 +53,7 @@ pub struct AppState {
     pub(crate) history: Mutex<history::HistoryStore>,
     pub(crate) collecting: std::sync::atomic::AtomicBool,
     pub(crate) alerts: Mutex<Vec<AlertItem>>,
+    pub(crate) restore_tried: std::sync::atomic::AtomicBool,
 }
 
 fn map_err(err: AppError) -> String {
@@ -353,12 +359,19 @@ async fn login(
                     inner.store.push_log("login", &username, true, "huawei");
                     persist(&inner);
                     drop(inner);
+                    vault::save(&username, &password);
+                    state
+                        .restore_tried
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
                     Ok(snapshot(&state).await)
                 }
                 Err(err) => {
                     inner.lock = lock;
                     inner.store.push_log("login", &username, false, &err.code);
                     persist(&inner);
+                    if err.code == "LOGIN_REJECTED" {
+                        vault::clear();
+                    }
                     Err(map_err(err))
                 }
             }
@@ -375,11 +388,18 @@ async fn login(
                     inner.store.push_log("login", &username, true, "openwrt");
                     persist(&inner);
                     drop(inner);
+                    vault::save(&username, &password);
+                    state
+                        .restore_tried
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
                     Ok(snapshot(&state).await)
                 }
                 Err(err) => {
                     inner.store.push_log("login", &username, false, &err.code);
                     persist(&inner);
+                    if err.code == "LOGIN_REJECTED" {
+                        vault::clear();
+                    }
                     Err(map_err(err))
                 }
             }
@@ -426,6 +446,7 @@ async fn finish_logout(state: &AppState, keep_backend: bool) -> Result<Snapshot,
         inner.store.push_log("logout", "session", true, "");
         persist(&inner);
     }
+    vault::clear();
     Ok(snapshot(state).await)
 }
 
@@ -743,7 +764,7 @@ async fn get_traffic(state: State<'_, AppState>) -> Result<TrafficSample, String
         Backend::OpenWrt(_) => Kind::OpenWrt,
         Backend::None => Kind::None,
     };
-    match kind {
+    let sample = match kind {
         Kind::Mock => {
             let mut inner = state.inner.lock().await;
             match &mut inner.backend {
@@ -762,7 +783,15 @@ async fn get_traffic(state: State<'_, AppState>) -> Result<TrafficSample, String
             ow.traffic().await.map_err(map_err)
         }
         Kind::None => Err(map_err(AppError::new("UNAUTHENTICATED", "Chưa kết nối."))),
+    }?;
+    if !sample.warmup {
+        state.history.lock().await.push_sample(
+            history::now_secs(),
+            sample.download_mbps,
+            sample.upload_mbps,
+        );
     }
+    Ok(sample)
 }
 
 #[tauri::command]
@@ -835,6 +864,12 @@ async fn get_system(state: State<'_, AppState>) -> Result<SystemStatus, String> 
             memory_percent: Some(35),
             memory_used_kb: Some(180_000),
             memory_total_kb: Some(512_000),
+            hardware_version: Some("demo".into()),
+            software_version: Some("demo".into()),
+            vendor: Some("Huawei".into()),
+            ont_status: Some("O5".into()),
+            pon_mode: Some("gpon".into()),
+            ..SystemStatus::default()
         }),
         2 => {
             let inner = state.inner.lock().await;
@@ -924,6 +959,12 @@ async fn get_wan(state: State<'_, AppState>) -> Result<WanStatus, String> {
             dns: Some("192.0.2.53".into()),
             ddns: Some("off · demo".into()),
             ntp: Some("time.example".into()),
+            mode: Some("PPPoE".into()),
+            vlan: Some(35),
+            mtu: Some(1492),
+            uptime_secs: Some(3600),
+            ipv6: None,
+            ipv6_dns: None,
         });
     }
     Err(map_err(AppError::new(
@@ -973,6 +1014,9 @@ async fn get_stations(state: State<'_, AppState>) -> Result<Vec<WlanStation>, St
             rssi: Some(-55),
             tx_rate: Some(144),
             rx_rate: Some(130),
+            noise: Some(-90),
+            snr: Some(35),
+            mode: Some("11ax".into()),
         }]);
     }
     Err(map_err(AppError::new(
@@ -1001,12 +1045,20 @@ async fn get_eth_ports(state: State<'_, AppState>) -> Result<Vec<EthPort>, Strin
                 link: "Up".into(),
                 speed: "1000 Mbit/s".into(),
                 duplex: "Full-duplex".into(),
+                rx_errors: Some(0),
+                tx_errors: Some(0),
+                rx_bytes: Some(1_200_000_000),
+                tx_bytes: Some(800_000_000),
             },
             EthPort {
                 port: 2,
                 link: "Down".into(),
                 speed: "--".into(),
                 duplex: "--".into(),
+                rx_errors: Some(0),
+                tx_errors: Some(0),
+                rx_bytes: Some(0),
+                tx_bytes: Some(0),
             },
         ]);
     }
@@ -1035,6 +1087,8 @@ async fn get_optic(state: State<'_, AppState>) -> Result<OpticStatus, String> {
             tx_power: "2.0".into(),
             rx_power: "-18.0".into(),
             temperature: "40".into(),
+            voltage: Some("3300".into()),
+            bias: Some("12".into()),
         });
     }
     Err(map_err(AppError::new(
@@ -1273,8 +1327,43 @@ async fn check_internet(state: State<'_, AppState>) -> Result<TrafficSample, Str
 }
 
 #[tauri::command]
+fn saved_username() -> Option<String> {
+    vault::username()
+}
+
+#[tauri::command]
+async fn restore_session(state: State<'_, AppState>) -> Result<Snapshot, String> {
+    if snapshot(&state).await.authenticated {
+        return Ok(snapshot(&state).await);
+    }
+    if state
+        .restore_tried
+        .swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        return Ok(snapshot(&state).await);
+    }
+    let Some((username, password)) = vault::load() else {
+        return Ok(snapshot(&state).await);
+    };
+    if matches!(state.inner.lock().await.backend, Backend::None)
+        && detect_router(state.clone(), None).await.is_err()
+    {
+        return Ok(snapshot(&state).await);
+    }
+    login(state, username, password).await
+}
+
+#[tauri::command]
 async fn check_update() -> Result<UpdateInfo, String> {
     update::check_update().await.map_err(map_err)
+}
+
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let helper = update::stage_update().await.map_err(map_err)?;
+    update::launch_helper(&helper).map_err(map_err)?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1324,6 +1413,57 @@ async fn get_overview(state: State<'_, AppState>) -> Result<OverviewReadings, St
     collect::overview(&state).await
 }
 
+#[tauri::command]
+async fn get_mesh(state: State<'_, AppState>) -> Result<MeshStatus, String> {
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
+    if live {
+        let mut hw = lock_huawei(&state).await?;
+        let result = hw.mesh().await.map_err(map_err);
+        note_huawei_expiry(&state, &mut hw).await;
+        return result;
+    }
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(MeshStatus {
+            enabled: false,
+            ap_count: 0,
+            note: "Demo không giả lập node mesh.".into(),
+        });
+    }
+    Err(map_err(AppError::new(
+        "UNAUTHENTICATED",
+        "Cần đăng nhập để đọc EasyMesh.",
+    )))
+}
+
+#[tauri::command]
+async fn get_alg(state: State<'_, AppState>) -> Result<Vec<AlgToggle>, String> {
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
+    if live {
+        let mut hw = lock_huawei(&state).await?;
+        let result = hw.alg().await.map_err(map_err);
+        note_huawei_expiry(&state, &mut hw).await;
+        return result;
+    }
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(vec![AlgToggle {
+            name: "SIP".into(),
+            enabled: true,
+        }]);
+    }
+    Err(map_err(AppError::new(
+        "UNSUPPORTED",
+        "ALG is not available.",
+    )))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1357,6 +1497,7 @@ pub fn run() {
                 )),
                 collecting: std::sync::atomic::AtomicBool::new(false),
                 alerts: Mutex::new(Vec::new()),
+                restore_tried: std::sync::atomic::AtomicBool::new(false),
             });
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -1366,7 +1507,42 @@ pub fn run() {
                     collect::collect_once(&state).await;
                 }
             });
+            let show = MenuItem::with_id(app, "show", "Mở", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Thoát", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            TrayIconBuilder::new()
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
@@ -1376,6 +1552,8 @@ pub fn run() {
             get_log,
             detect_router,
             login,
+            restore_session,
+            saved_username,
             logout,
             list_devices,
             get_mac_filter,
@@ -1402,6 +1580,7 @@ pub fn run() {
             get_system_log,
             check_internet,
             check_update,
+            install_update,
             app_version,
             set_language,
             get_history,
@@ -1409,7 +1588,9 @@ pub fn run() {
             get_alerts,
             get_ssid_traffic,
             diagnose_network,
-            get_overview
+            get_overview,
+            get_mesh,
+            get_alg
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1431,5 +1612,39 @@ mod tests {
             .expect("modem answers");
         assert_eq!(info.provider, "huawei");
         assert!(info.model.unwrap_or_default().contains("HG8041"));
+    }
+
+    #[tokio::test]
+    #[ignore = "logs into the owner's modem once and prints only non-secret read summaries"]
+    async fn live_huawei_reads_match_firmware_pages() {
+        let text = std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.env"),
+        )
+        .unwrap_or_default();
+        let mut username = String::new();
+        let mut password = String::new();
+        for line in text.lines() {
+            let line = line.trim();
+            let Some((key, value)) = line.split_once(':').or_else(|| line.split_once('=')) else {
+                continue;
+            };
+            let key = key.trim().to_ascii_lowercase();
+            if key == "account" {
+                username = value.trim().into();
+            } else if key.contains("password") {
+                password = value.trim().into();
+            }
+        }
+        let mut hw = crate::huawei::HuaweiState::new("https://192.168.1.1".into()).unwrap();
+        hw.login(&username, &password).await.expect("login");
+        let devices = hw.devices().await.expect("devices");
+        let wan = hw.wan().await.expect("wan");
+        let optic = hw.optic().await.expect("optic");
+        let radios = hw.wireless().await.expect("wifi");
+        assert!(!devices.is_empty());
+        assert!(wan.ip.is_some());
+        assert!(!optic.rx_power.is_empty());
+        assert!(!radios.is_empty());
+        hw.logout().await;
     }
 }

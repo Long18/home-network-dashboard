@@ -22,3 +22,5 @@ One row per decision. Newer rows win if they conflict.
 | 2026-12-25 | History stays in hourly JSON for 30 days | Enough for 24h/7d/30d without adding SQLite |
 | 2026-12-25 | New modem writes stay disabled | Plan allows only confirmed existing writes until a supervised test |
 | 2026-12-25 | Live modem crawl is still unverified | One admin login was rejected; the Wi-Fi-labeled secret was not retried |
+| 2026-12-25 | Remember modem login in the OS keychain | Owner asked to sign in once across app restarts; cookies stay in memory |
+| 2026-12-25 | In-app updates download GitHub Release assets and relaunch | Owner asked to update inside the app without a manual reinstall |

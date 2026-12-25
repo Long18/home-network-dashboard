@@ -19,6 +19,7 @@ pub struct PageRecord {
     pub bytes: usize,
     pub login_wall: bool,
     pub constructors: Vec<String>,
+    pub body: String,
 }
 
 /// One login, then GET of menu pages. No configuration POST.
@@ -40,11 +41,12 @@ pub async fn run(url: &str, username: &str, password: &str) -> AppResult<Discove
             .await?;
         let login_wall = res.body.contains("txt_Password") || res.body.contains("login.cgi");
         pages.push(PageRecord {
-            path,
+            path: path.clone(),
             status: res.status,
             bytes: res.body.len(),
             login_wall,
             constructors: constructors(&res.body),
+            body: redact(&res.body),
         });
     }
     hw.logout().await;
@@ -74,7 +76,40 @@ pub fn write_report(report: &DiscoverReport, dir: &Path) -> AppResult<()> {
     }
     fs::write(dir.join("pages.tsv"), lines.join("\n"))
         .map_err(|e| AppError::new("DISCOVER_WRITE", e.to_string()))?;
+    let pages_dir = dir.join("pages");
+    fs::create_dir_all(&pages_dir).map_err(|e| AppError::new("DISCOVER_WRITE", e.to_string()))?;
+    for page in &report.pages {
+        let name = page
+            .path
+            .trim_start_matches('/')
+            .replace(['/', '?', '&', '='], "_");
+        fs::write(pages_dir.join(format!("{name}.txt")), &page.body)
+            .map_err(|e| AppError::new("DISCOVER_WRITE", e.to_string()))?;
+    }
     Ok(())
+}
+
+fn redact(body: &str) -> String {
+    let mut out = body.to_string();
+    if let Ok(mac) = Regex::new(r"(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b") {
+        out = mac.replace_all(&out, "02:00:00:00:00:00").into_owned();
+    }
+    if let Ok(ip) = Regex::new(r"\b(?:\d{1,3}\.){3}\d{1,3}\b") {
+        out = ip
+            .replace_all(&out, |c: &regex::Captures| {
+                let v = &c[0];
+                if v.starts_with("192.168.") || v.starts_with("192.0.2.") || v == "0.0.0.0" {
+                    v.to_string()
+                } else {
+                    "203.0.113.10".into()
+                }
+            })
+            .into_owned();
+    }
+    if let Ok(token) = Regex::new(r"(?i)(token|password|passwd|pwd)[^\\n]{0,40}") {
+        out = token.replace_all(&out, "$1=redacted").into_owned();
+    }
+    out
 }
 
 fn seed_paths() -> Vec<String> {

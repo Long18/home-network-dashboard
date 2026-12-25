@@ -7,7 +7,7 @@ Home Network Dashboard is a local app. It talks to a modem on the LAN. It is not
 ## Rules for this project
 
 - Bind local control surfaces to loopback only
-- Keep modem credentials in memory for the session. Do not write passwords, cookies, or tokens to disk, logs, crash reports, or Git
+- Keep modem session cookies and tokens in memory. After a successful login, the username and password may be stored in the OS keychain so the app can sign in again. Do not write passwords, cookies, or tokens to settings files, logs, crash reports, or Git
 - Confirm before any action that can disconnect a device
 - Re-read modem state after a write. Do not report success from the request alone
 - Do not switch a modem from allowlist mode to denylist mode on the user's behalf

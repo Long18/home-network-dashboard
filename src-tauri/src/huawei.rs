@@ -163,20 +163,7 @@ impl HuaweiState {
             .await?;
         let candidate = merge_cookie(&initial, &login.headers);
         for _ in 0..4 {
-            let frame = self
-                .client
-                .get(&join_url(&self.url, "/frame.asp"), Some(&candidate))
-                .await?;
-            let waiting = frame
-                .body
-                .to_ascii_lowercase()
-                .contains("<title>waiting...</title>");
-            if frame.status == 200
-                && frame.body.len() > 200
-                && !waiting
-                && !frame.body.contains("txt_Password")
-                && !frame.body.contains("login.cgi")
-            {
+            if self.session_alive(&candidate).await {
                 self.session = Some(HuaweiSession {
                     cookie: candidate.clone(),
                     username: username.into(),
@@ -203,6 +190,29 @@ impl HuaweiState {
                 lock.lock_after
             ),
         ))
+    }
+
+    async fn session_alive(&self, cookie: &str) -> bool {
+        // Same family can set a session and still answer frame.asp with Waiting.
+        if let Ok(page) = self
+            .client
+            .get(
+                &join_url(&self.url, "/html/ssmp/deviceinfo/deviceinfo.asp"),
+                Some(cookie),
+            )
+            .await
+            && page_is_session(&page.body, page.status)
+        {
+            return true;
+        }
+        let Ok(frame) = self
+            .client
+            .get(&join_url(&self.url, "/frame.asp"), Some(cookie))
+            .await
+        else {
+            return false;
+        };
+        page_is_session(&frame.body, frame.status) && frame.body.len() > 200
     }
 
     async fn after_login(&mut self) -> AppResult<()> {
@@ -309,6 +319,8 @@ impl HuaweiState {
                 d.name = "Chưa đặt tên".into();
             }
         }
+        devices.sort_by(|a, b| a.mac.cmp(&b.mac).then(b.online.cmp(&a.online)));
+        devices.dedup_by(|a, b| a.mac == b.mac);
         Ok(devices)
     }
 
@@ -938,6 +950,9 @@ impl HuaweiState {
             .as_deref()
             .and_then(parse_ntp);
         let connected = wan_link_up(ip.as_deref());
+        let detail_src = cache.as_deref().or(cfg.as_deref()).unwrap_or("");
+        let (mode, vlan, mtu, uptime_secs) = parse_wan_detail(detail_src);
+        let ipv6 = info.as_deref().and_then(parse_ipv6);
         Ok(WanStatus {
             connected,
             ip,
@@ -945,7 +960,45 @@ impl HuaweiState {
             dns,
             ddns,
             ntp,
+            mode,
+            vlan,
+            mtu,
+            uptime_secs,
+            ipv6,
+            ipv6_dns: info.as_deref().and_then(parse_ipv6_dns),
         })
+    }
+
+    pub async fn mesh(&self) -> AppResult<MeshStatus> {
+        let body = self
+            .page_ok("/html/amp/wlaninfo/easymeshTopo.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "EasyMesh page is not available."))?;
+        let (enabled, ap_count) = parse_mesh(&body);
+        Ok(MeshStatus {
+            enabled,
+            ap_count,
+            note: if enabled {
+                "EasyMesh đang bật trên modem.".into()
+            } else {
+                "Modem có trang EasyMesh nhưng mesh đang tắt.".into()
+            },
+        })
+    }
+
+    pub async fn alg(&self) -> AppResult<Vec<AlgToggle>> {
+        let body = self
+            .page_ok("/html/bbsp/alg/alg.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "ALG page is not available."))?;
+        let rows = parse_alg(&body);
+        if rows.is_empty() {
+            return Err(AppError::new(
+                "UNSUPPORTED",
+                "ALG values were not on the page.",
+            ));
+        }
+        Ok(rows)
     }
 
     pub async fn system_log(&self) -> AppResult<Vec<String>> {
@@ -1010,13 +1063,15 @@ impl HuaweiState {
             .page_ok("/html/amp/opticinfo/opticinfo.asp")
             .await
             .ok_or_else(|| AppError::new("UNSUPPORTED", "Optical status is not available."))?;
-        let (link, tx, rx, temp) = parse_optic(&body)
+        let optic = parse_optic(&body)
             .ok_or_else(|| AppError::new("UNSUPPORTED", "Optical values were not on the page."))?;
         Ok(OpticStatus {
-            link,
-            tx_power: tx,
-            rx_power: rx,
-            temperature: temp,
+            link: optic.link,
+            tx_power: optic.tx,
+            rx_power: optic.rx,
+            temperature: optic.temperature,
+            voltage: optic.voltage,
+            bias: optic.bias,
         })
     }
 
@@ -1189,4 +1244,28 @@ fn qos_form(ip: &str, dscp: u8, direction: &str, token: &str) -> Vec<(String, St
         ("x.TRAFFICMARK".into(), "-1".into()),
         ("x.X_HW_Token".into(), token.into()),
     ]
+}
+
+fn page_is_session(body: &str, status: u16) -> bool {
+    let lower = body.to_ascii_lowercase();
+    status == 200
+        && body.len() > 80
+        && !lower.contains("<title>waiting...</title>")
+        && !body.contains("txt_Password")
+        && !body.contains("txt_Username")
+        && !body.contains("login.cgi")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_is_session;
+
+    #[test]
+    fn session_page_rejects_login_wall() {
+        assert!(!page_is_session(
+            "<title>Waiting...</title>txt_Password login.cgi",
+            200
+        ));
+        assert!(page_is_session(&"x".repeat(120), 200));
+    }
 }

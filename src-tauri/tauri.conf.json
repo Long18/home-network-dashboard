@@ -36,6 +36,6 @@
     ],
     "category": "Utility",
     "shortDescription": "Local dashboard for a home modem or OpenWrt router",
-    "longDescription": "Inspect devices, WAN traffic, and supported modem controls on the LAN. Session credentials stay in memory."
+    "longDescription": "Inspect devices, WAN traffic, and supported modem controls on the LAN. Session cookies stay in memory."
   }
 }

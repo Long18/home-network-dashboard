@@ -41,6 +41,7 @@ async fn sample(state: &AppState) {
     let system = read_system(state, kind).await;
     let stations = read_stations(state, kind).await.unwrap_or_default();
     let ssid = read_ssid(state, kind).await.unwrap_or_default();
+    let ports = read_eth(state, kind).await.unwrap_or_default();
 
     let mut alerts = Vec::new();
     let mut history = state.history.lock().await;
@@ -49,6 +50,10 @@ async fn sample(state: &AppState) {
     {
         history.push_sample(now_secs(), sample.download_mbps, sample.upload_mbps);
     }
+    let now = now_secs();
+    let ssid_rates = ssid_link_rates(&history, &ssid, now);
+    let lan_rates = lan_link_rates(&history, &ports, now);
+    history.attach_links(now, ssid_rates, lan_rates);
     note_devices(&mut history, &devices, &mut alerts);
     note_wan(&mut history, wan.as_ref().ok(), &mut alerts);
     note_uptime(
@@ -76,6 +81,7 @@ async fn sample(state: &AppState) {
         });
     }
     note_ssid(&mut history, &ssid);
+    note_lan(&mut history, &ports);
     history.primed = true;
     drop(history);
     *state.alerts.lock().await = alerts;
@@ -161,6 +167,60 @@ fn note_ssid(history: &mut HistoryStore, rows: &[SsidTraffic]) {
             .ssid_prev
             .insert(row.index, (row.sent, row.received, now));
     }
+}
+
+fn note_lan(history: &mut HistoryStore, ports: &[EthPort]) {
+    let now = now_secs();
+    for port in ports {
+        let (Some(rx), Some(tx)) = (port.rx_bytes, port.tx_bytes) else {
+            continue;
+        };
+        history.lan_prev.insert(port.port, (tx, rx, now));
+    }
+}
+
+fn ssid_link_rates(
+    history: &HistoryStore,
+    rows: &[SsidTraffic],
+    now: u64,
+) -> Vec<(String, Option<f64>, Option<f64>)> {
+    rows.iter()
+        .map(|row| {
+            let (down, up) = history
+                .ssid_prev
+                .get(&row.index)
+                .map(|(sent, recv, at)| {
+                    let secs = now.saturating_sub(*at) as f64;
+                    (mbps(*recv, row.received, secs), mbps(*sent, row.sent, secs))
+                })
+                .unwrap_or((None, None));
+            (row.ssid.clone(), down, up)
+        })
+        .collect()
+}
+
+fn lan_link_rates(
+    history: &HistoryStore,
+    ports: &[EthPort],
+    now: u64,
+) -> Vec<(String, Option<f64>, Option<f64>)> {
+    ports
+        .iter()
+        .map(|port| {
+            let (down, up) = match (
+                history.lan_prev.get(&port.port).copied(),
+                port.rx_bytes,
+                port.tx_bytes,
+            ) {
+                (Some((tx, rx, at)), Some(next_rx), Some(next_tx)) => {
+                    let secs = now.saturating_sub(at) as f64;
+                    (mbps(rx, next_rx, secs), mbps(tx, next_tx, secs))
+                }
+                _ => (None, None),
+            };
+            (format!("LAN{}", port.port), down, up)
+        })
+        .collect()
 }
 
 pub async fn ssid_rates(state: &AppState) -> Result<Vec<SsidTraffic>, String> {
@@ -253,6 +313,12 @@ async fn read_wan(state: &AppState, kind: RouterAdapter) -> Result<WanStatus, St
             dns: Some("192.0.2.53".into()),
             ddns: None,
             ntp: None,
+            mode: Some("PPPoE".into()),
+            vlan: Some(35),
+            mtu: Some(1492),
+            uptime_secs: Some(3600),
+            ipv6: None,
+            ipv6_dns: None,
         }),
         RouterAdapter::None => Err("offline".into()),
     }
@@ -272,6 +338,8 @@ async fn read_optic(state: &AppState, kind: RouterAdapter) -> Result<OpticStatus
             tx_power: "2.0".into(),
             rx_power: "-18.0".into(),
             temperature: "40".into(),
+            voltage: Some("3300".into()),
+            bias: Some("12".into()),
         }),
         _ => Err("unsupported".into()),
     }
@@ -299,6 +367,7 @@ async fn read_system(state: &AppState, kind: RouterAdapter) -> Result<SystemStat
             memory_percent: Some(35),
             memory_used_kb: Some(180_000),
             memory_total_kb: Some(512_000),
+            ..SystemStatus::default()
         }),
         RouterAdapter::None => Err("offline".into()),
     }
@@ -318,6 +387,9 @@ async fn read_stations(state: &AppState, kind: RouterAdapter) -> Result<Vec<Wlan
             rssi: Some(-55),
             tx_rate: Some(144),
             rx_rate: Some(130),
+            noise: Some(-90),
+            snr: Some(35),
+            mode: Some("11ax".into()),
         }]),
         _ => Err("unsupported".into()),
     }
@@ -357,6 +429,44 @@ async fn read_ssid(state: &AppState, kind: RouterAdapter) -> Result<Vec<SsidTraf
             Err("OpenWrt ubus trong app này chưa đọc bộ đếm theo SSID.".into())
         }
         RouterAdapter::None => Err("Chưa kết nối.".into()),
+    }
+}
+
+async fn read_eth(state: &AppState, kind: RouterAdapter) -> Result<Vec<EthPort>, String> {
+    match kind {
+        RouterAdapter::Huawei => huawei(state)
+            .await?
+            .lock()
+            .await
+            .eth_ports()
+            .await
+            .map_err(|e| e.message),
+        RouterAdapter::Demo => {
+            let tick = now_secs();
+            Ok(vec![
+                EthPort {
+                    port: 1,
+                    link: "Up".into(),
+                    speed: "1000 Mbit/s".into(),
+                    duplex: "Full-duplex".into(),
+                    rx_errors: Some(0),
+                    tx_errors: Some(0),
+                    rx_bytes: Some(1_200_000_000 + tick * 120_000),
+                    tx_bytes: Some(800_000_000 + tick * 40_000),
+                },
+                EthPort {
+                    port: 2,
+                    link: "Down".into(),
+                    speed: "--".into(),
+                    duplex: "--".into(),
+                    rx_errors: Some(0),
+                    tx_errors: Some(0),
+                    rx_bytes: Some(0),
+                    tx_bytes: Some(0),
+                },
+            ])
+        }
+        _ => Err("unsupported".into()),
     }
 }
 

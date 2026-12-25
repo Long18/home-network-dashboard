@@ -30,9 +30,25 @@ pub fn decode_js(s: &str) -> String {
 }
 
 pub fn js_args(s: &str) -> Vec<String> {
-    s.split(',')
-        .map(|v| decode_js(v.trim().trim_matches(|c| c == '\'' || c == '"')))
-        .collect()
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote = None;
+    for ch in s.chars() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => cur.push(ch),
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == ',' => {
+                out.push(decode_js(cur.trim()));
+                cur.clear();
+            }
+            None => cur.push(ch),
+        }
+    }
+    if !cur.trim().is_empty() || !out.is_empty() {
+        out.push(decode_js(cur.trim()));
+    }
+    out
 }
 
 pub fn valid_mac(mac: &str) -> bool {
@@ -370,13 +386,45 @@ pub fn parse_system(body: &str) -> SystemStatus {
         .ok()
         .and_then(|r| r.captures(body))
         .and_then(|c| c[1].parse().ok());
-    SystemStatus {
+    let mut status = SystemStatus {
         cpu_percent: cpu,
         uptime_secs: uptime,
         memory_percent,
         memory_used_kb: None,
         memory_total_kb: None,
+        ..SystemStatus::default()
+    };
+    fill_identity(body, &mut status);
+    status
+}
+
+fn first_ctor(body: &str, name: &str) -> Option<Vec<String>> {
+    let re = Regex::new(&format!(r"new {name}\(([^)]*)\)")).ok()?;
+    re.captures(body).map(|c| js_args(&c[1]))
+}
+
+fn fill_identity(body: &str, status: &mut SystemStatus) {
+    let body = decode_js(body);
+    if let Some(a) = first_ctor(&body, "stDeviceInfo").filter(|a| a.len() >= 7) {
+        status.serial = nonempty(&a[1]);
+        status.hardware_version = nonempty(&a[2]);
+        status.software_version = nonempty(&a[3]);
+        status.vendor = nonempty(&a[5]);
+        status.release_time = nonempty(&a[6]);
     }
+    if let Some(a) = first_ctor(&body, "ONTInfo").filter(|a| a.len() >= 3) {
+        status.ont_id = nonempty(&a[1]);
+        status.ont_status = nonempty(&a[2]);
+    }
+    status.pon_mode = Regex::new(r"var ontPonMode\s*=\s*'([^']+)'")
+        .ok()
+        .and_then(|r| r.captures(&body))
+        .and_then(|c| nonempty(&c[1]));
+}
+
+fn nonempty(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_string())
 }
 
 pub fn parse_internet_wan(body: &str) -> Option<(String, Option<String>, Option<String>)> {
@@ -398,10 +446,13 @@ pub fn parse_internet_wan(body: &str) -> Option<(String, Option<String>, Option<
             continue;
         }
         let gateway = valid_ipv4(&a[15]).then(|| a[15].clone());
-        let dns: Vec<_> = [&a[18], a.get(19).unwrap_or(&String::new())]
+        let dns: Vec<_> = [a.get(18), a.get(19)]
             .into_iter()
+            .flatten()
+            .flat_map(|s| s.split([',', ' ']))
+            .map(str::trim)
             .filter(|s| valid_ipv4(s))
-            .cloned()
+            .map(str::to_string)
             .collect();
         return Some((
             a[14].clone(),
@@ -428,6 +479,9 @@ pub fn parse_wlan_stations(body: &str) -> Vec<crate::models::WlanStation> {
             rx_rate: a[3].parse().ok(),
             tx_rate: a[4].parse().ok(),
             rssi: a[5].parse().ok(),
+            noise: a.get(6).and_then(|v| v.parse().ok()),
+            snr: a.get(7).and_then(|v| v.parse().ok()),
+            mode: a.get(9).filter(|v| !v.is_empty()).cloned(),
         });
     }
     out
@@ -459,6 +513,8 @@ pub fn parse_eth_ports(body: &str) -> Vec<crate::models::EthPort> {
             "3" => "2500 Mbit/s",
             _ => "--",
         };
+        let errors = eth_errors(body, port);
+        let bytes = lan_bytes(body, port);
         out.push(crate::models::EthPort {
             port,
             duplex: duplex.into(),
@@ -472,9 +528,53 @@ pub fn parse_eth_ports(body: &str) -> Vec<crate::models::EthPort> {
             } else {
                 "Down".into()
             },
+            rx_errors: errors.0,
+            tx_errors: errors.1,
+            rx_bytes: bytes.0,
+            tx_bytes: bytes.1,
         });
     }
     out
+}
+
+fn lan_bytes(body: &str, port: u32) -> (Option<u64>, Option<u64>) {
+    for cap in Regex::new(r"new LANStats\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 11 || !a[0].contains(&format!("LANPort.{port}")) {
+            continue;
+        }
+        return (pair_u64(&a, 9, 10), pair_u64(&a, 3, 4));
+    }
+    (None, None)
+}
+
+fn pair_u64(args: &[String], lo: usize, hi: usize) -> Option<u64> {
+    let low = args.get(lo)?.parse::<u64>().ok()?;
+    let high = args.get(hi)?.parse::<u64>().ok()?;
+    Some(low.saturating_add(high << 32))
+}
+
+fn eth_errors(body: &str, port: u32) -> (Option<u64>, Option<u64>) {
+    for cap in Regex::new(r"new IncorrectStats\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 11 || !a[0].contains(&format!("LANPort.{port}")) {
+            continue;
+        }
+        let sum = |from: usize, to: usize| {
+            a[from..to]
+                .iter()
+                .filter_map(|v| v.parse::<u64>().ok())
+                .sum::<u64>()
+        };
+        return (Some(sum(1, 9)), a[10].parse().ok());
+    }
+    (None, None)
 }
 
 pub fn parse_ssid_traffic(body: &str) -> Vec<crate::models::SsidTraffic> {
@@ -621,15 +721,123 @@ pub fn parse_upnp_maps(body: &str) -> Vec<PortForward> {
     out
 }
 
-pub fn parse_optic(body: &str) -> Option<(String, String, String, String)> {
+pub struct OpticReading {
+    pub link: String,
+    pub tx: String,
+    pub rx: String,
+    pub temperature: String,
+    pub voltage: Option<String>,
+    pub bias: Option<String>,
+}
+
+pub fn parse_optic(body: &str) -> Option<OpticReading> {
+    let body = decode_js(body);
     let cap = Regex::new(r"new stOpticInfo\(([^)]*)\)")
         .ok()?
-        .captures(body)?;
+        .captures(&body)?;
     let a = js_args(&cap[1]);
     if a.len() < 6 {
         return None;
     }
-    Some((a[1].clone(), a[2].clone(), a[3].clone(), a[5].clone()))
+    Some(OpticReading {
+        link: a[1].clone(),
+        tx: a[2].trim().to_string(),
+        rx: a[3].trim().to_string(),
+        temperature: a[5].trim().to_string(),
+        voltage: a
+            .get(4)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty()),
+        bias: a
+            .get(6)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty()),
+    })
+}
+
+pub fn parse_wan_detail(body: &str) -> (Option<String>, Option<u32>, Option<u32>, Option<u64>) {
+    let body = decode_js(body);
+    let Some(cap) = Regex::new(r"new WanPPP\(([^)]*)\)").ok().and_then(|re| {
+        re.captures_iter(&body).find(|c| {
+            let a = js_args(&c[1]);
+            a.get(27)
+                .is_some_and(|s| s.to_ascii_uppercase().contains("INTERNET"))
+        })
+    }) else {
+        return (None, None, None, None);
+    };
+    let a = js_args(&cap[1]);
+    (
+        a.get(13).filter(|v| !v.is_empty()).cloned(),
+        a.get(23).and_then(|v| v.parse().ok()),
+        a.get(37).and_then(|v| v.parse().ok()),
+        a.get(40).and_then(|v| v.parse().ok()),
+    )
+}
+
+pub fn parse_ipv6(body: &str) -> Option<String> {
+    let body = decode_js(body);
+    let mut link_local = None;
+    for cap in Regex::new(r"new Br0IPv6AddrClass\(([^)]*)\)")
+        .ok()?
+        .captures_iter(&body)
+    {
+        let a = js_args(&cap[1]);
+        let Some(addr) = a.get(2).filter(|v| v.contains(':') && *v != "::") else {
+            continue;
+        };
+        if addr.to_ascii_lowercase().starts_with("fe80:") {
+            link_local.get_or_insert_with(|| addr.clone());
+        } else {
+            return Some(addr.clone());
+        }
+    }
+    link_local
+}
+
+pub fn parse_ipv6_dns(body: &str) -> Option<String> {
+    let body = decode_js(body);
+    let start = body.find("new IPv6DNSConfigClass(")?;
+    let chunk = body.get(start..)?.split(')').next()?;
+    let quote = if chunk.contains('"') { '"' } else { '\'' };
+    let dns = chunk.rsplit(quote).nth(1)?;
+    dns.contains(':')
+        .then(|| dns.replace("%2c", ",").replace("%2C", ","))
+}
+
+pub fn parse_mesh(body: &str) -> (bool, u32) {
+    let enabled = Regex::new(r#"emEnableValue\s*=\s*['"]?(\d+)"#)
+        .ok()
+        .and_then(|re| re.captures(body))
+        .is_some_and(|c| &c[1] != "0");
+    let aps = Regex::new(r"new StEasymeshInfo\(")
+        .ok()
+        .map(|re| re.find_iter(body).count() as u32)
+        .unwrap_or(0);
+    (enabled, aps)
+}
+
+pub fn parse_alg(body: &str) -> Vec<crate::models::AlgToggle> {
+    let Some(cap) = Regex::new(r"new stAlg\(([^)]*)\)")
+        .ok()
+        .and_then(|re| re.captures(body))
+    else {
+        return vec![];
+    };
+    let a = js_args(&cap[1]);
+    let names = [
+        "FTP", "TFTP", "H323", "PPTP", "L2TP", "IPSec", "SIP", "RTSP", "RTCP",
+    ];
+    names
+        .iter()
+        .enumerate()
+        .filter_map(|(i, name)| {
+            a.get(i + 1).map(|v| crate::models::AlgToggle {
+                name: (*name).into(),
+                enabled: !matches!(v.as_str(), "0" | "false" | "off"),
+            })
+        })
+        .collect()
 }
 
 pub fn parse_guest_ssid(body: &str) -> Option<(String, bool)> {
@@ -694,7 +902,12 @@ pub fn parse_ntp(body: &str) -> Option<String> {
         .ok()?
         .captures(body)?;
     let a = js_args(&cap[1]);
-    let servers: Vec<_> = a.into_iter().filter(|v| v.contains('.')).collect();
+    let servers: Vec<_> = a
+        .into_iter()
+        .skip(2)
+        .take(4)
+        .filter(|v| v.contains('.') && !v.starts_with("InternetGatewayDevice"))
+        .collect();
     (!servers.is_empty()).then(|| servers.join(", "))
 }
 
@@ -986,6 +1199,17 @@ mod tests {
         assert_eq!(wan.0, "192.0.2.20");
         assert_eq!(wan.1.as_deref(), Some("192.0.2.1"));
         assert_eq!(wan.2.as_deref(), Some("192.0.2.53, 192.0.2.54"));
+        let detail = parse_wan_detail(
+            "new WanPPP('wan','0','0','AlwaysOn','02:00:00:00:00:02','Connected','ERROR_NONE','','OLT_C_INTERNET_PPPOE_WAN','1','','','Connected','IP_Routed','192.0.2.20','192.0.2.1','1','0','192.0.2.53,192.0.2.54','user','pass','AlwaysOn','1','35','1','0','0','INTERNET','','0','180','2','1','1','-1','Specified','0','1492','x','y','40')",
+        );
+        assert_eq!(detail.0.as_deref(), Some("IP_Routed"));
+        assert_eq!(detail.1, Some(35));
+        assert_eq!(detail.2, Some(1492));
+        assert_eq!(detail.3, Some(40));
+        assert_eq!(
+            parse_ntp("new stTimeInfo('InternetGatewayDevice.Time','1','clock.example','clock2.example','','','+07:00','Zone','360','wan1.2.ppp1')").as_deref(),
+            Some("clock.example, clock2.example")
+        );
         let sta = parse_wlan_stations(
             "new stAssociatedDevice('wlan.1','02:00:00:00:00:03','100','10','20','-60','-90','30','30')",
         );
@@ -996,6 +1220,33 @@ mod tests {
         );
         assert_eq!(ports[0].speed, "1000 Mbit/s");
         assert_eq!(ports[1].link, "Down");
+        let ports = parse_eth_ports(
+            "new GEInfo('InternetGatewayDevice.X_HW_DEBUG.AMP.LANPort.1.CommonConfig','1','2','1'),new LANStats('InternetGatewayDevice.X_HW_DEBUG.AMP.LANPort.1.Statistics','1','0','100','1','0','0','1','0','50','0','0','0')",
+        );
+        assert_eq!(ports[0].tx_bytes, Some(100 + (1 << 32)));
+        assert_eq!(ports[0].rx_bytes, Some(50));
+    }
+
+    #[test]
+    fn parses_device_identity_and_ipv6_dns() {
+        let sys = parse_system(
+            "var cpuUsed = '9%';\nvar memUsed = '20%';\nvar dev_uptime = '30';\nvar ontPonMode = 'gpon';\nnew ONTInfo('x','17','O5');\nnew stDeviceInfo('d','4857544300000001','320D.D','V5R022C10S000','HG8041X6-12','HWTC','2025-01-01','02:00:00:00:00:01','Demo','','','');",
+        );
+        assert_eq!(sys.hardware_version.as_deref(), Some("320D.D"));
+        assert_eq!(sys.software_version.as_deref(), Some("V5R022C10S000"));
+        assert_eq!(sys.ont_status.as_deref(), Some("O5"));
+        assert_eq!(sys.pon_mode.as_deref(), Some("gpon"));
+        assert_eq!(
+            parse_ipv6("new Br0IPv6AddrClass('a','br0','fe80::1'),new Br0IPv6AddrClass('b','br0','2001:db8::1')").as_deref(),
+            Some("2001:db8::1")
+        );
+        assert_eq!(
+            parse_ipv6_dns(
+                "new IPv6DNSConfigClass('a','','WAN','wan1','2001:db8::53,2001:db8::54')"
+            )
+            .as_deref(),
+            Some("2001:db8::53,2001:db8::54")
+        );
     }
 
     #[test]
@@ -1024,7 +1275,18 @@ mod tests {
         let reserved = parse_static_dhcp("new stDhcp('LAN','1','192.0.2.10','02:00:00:00:00:01')");
         assert_eq!(reserved[0].ip, "192.0.2.10");
         let optic = parse_optic("new stOpticInfo('PON','Up','2.1','-18.4','3.3','42')").unwrap();
-        assert_eq!(optic.2, "-18.4");
+        assert_eq!(optic.rx, "-18.4");
+        let live = parse_optic(
+            "new stOpticInfo('PON','ok','2.28','-19.91','3300','42','12','','','','','','','','','')",
+        )
+        .unwrap();
+        assert_eq!(live.voltage.as_deref(), Some("3300"));
+        assert_eq!(live.bias.as_deref(), Some("12"));
+        assert_eq!(
+            parse_alg("new stAlg('x','1','0','1','0','0','0','1','0','0','0')")[0].name,
+            "FTP"
+        );
+        assert!(parse_mesh("var emEnableValue = '1'; new StEasymeshInfo('a','1')").0);
         assert_eq!(
             parse_wan_ip("var ExternalIPAddress = '192.0.2.8';").as_deref(),
             Some("192.0.2.8")

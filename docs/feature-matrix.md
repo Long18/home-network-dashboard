@@ -1,22 +1,26 @@
 # Feature matrix
 
-Compared against the app, UniWRT / UnTangled, and what this Huawei firmware is known to expose. Modem rows marked unverified were not re-read on 2026-12-25 because admin login was rejected once.
+Compared against the app, UniWRT / UnTangled, and a read-only crawl of this HG8041X6-12 on 2026-12-25.
 
-| Feature | App | Router | Plan |
+| Feature | App | Router | Notes |
 |---|---|---|---|
-| Internet and WAN address | Partial | Supported, unverified | Keep and show source |
-| CPU, memory, uptime | Implemented | Supported, unverified | Keep |
-| Connected devices | Implemented | Supported, unverified | Keep |
-| Wi-Fi SSID, channel, station signal | Implemented | Supported, unverified | Keep |
-| WAN upload and download rate | Implemented | Supported, unverified | Keep |
-| Per-SSID traffic | Missing | Likely, from `wlaninfo.asp` counters | Confirm after login |
-| Usage history | Missing | App records samples while open | Implement locally |
-| Alerts and device join/leave | Missing | Derived from repeated reads | Implement |
-| Step diagnosis | Missing | Local checks plus modem reads | Implement |
-| Destinations and websites | Unsupported unless a table exists | Not shown by current firmware notes | Stay unsupported with the reason |
+| Internet and WAN address | Implemented | Verified | IP, gateway, DNS, mode, VLAN, MTU, uptime |
+| LAN IPv6 and IPv6 DNS | Implemented | Verified | Prefer a global address over `fe80::` |
+| CPU, memory, uptime, hardware, software, ONT state | Implemented | Verified | `deviceinfo.asp` |
+| LAN port byte counters | Implemented | Verified | `LANStats` on `ethinfo.asp` |
+| Connected devices, rename, block, kick | Implemented | Known | Multi-select plus online/offline filter; block and kick stay confirmed |
+| Wi-Fi SSID, channel, station signal, SNR | Implemented | Verified | Passwords are never shown |
+| WAN upload and download rate | Implemented | Known | From WAN byte counters |
+| Per-SSID traffic | Implemented | Verified | `stPacketInfo` on `wlaninfo.asp`; includes local traffic, excludes wired clients. Trend uses the same counters |
+| LAN port traffic trend | Implemented | Verified | From `LANStats` byte counters; per port, not per device |
+| Usage history, alerts, diagnosis | Implemented | Local | WAN, SSID, and LAN-port trends for 24h / 7d / 30d; closing the window hides the app so recording continues |
+| Fiber RX, TX, temperature, voltage, bias | Implemented | Verified | `opticinfo.asp` |
+| LAN ports and error counters | Implemented | Verified | `ethinfo.asp` |
+| Guest, parental, DHCP, firewall, ALG, DMZ, QoS read | Implemented | Verified | New writes stay off |
+| EasyMesh | Implemented | Verified | Enable flag and topology row count |
+| Destinations and websites | Unsupported | No session or DNS table found | ARP is not browsing history |
 | Per-device internet rate | Unsupported | Firmware does not provide it | Stay unsupported |
-| VPN, Smart Queue, ad blocking | Unsupported | Needs an OpenWrt router | Defer |
-| Guest, firewall, port forward, DMZ, QoS read | Partial | Supported, unverified | Keep read-only until confirmed |
-| New configuration writes | Not added | Needs a supervised test | Keep disabled |
+| VPN, Smart Queue, ad blocking | Unsupported | Needs OpenWrt | This ONT cannot run OpenWrt |
+| Root, firmware unlock, config upload | Not done | Research repos describe these | Out of scope |
 
 Reference projects that need OpenWrt packages are not features of this modem.

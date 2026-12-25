@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+- Restore the full sidebar and live Huawei pages after the React rewrite
+- Filter Devices by online or offline, then multi-select to disconnect or block
+- Record WAN, SSID, and LAN-port trends while the process is running; closing the window hides the app
+- Remember a successful modem login in the OS keychain and restore it on the next launch
+- Install a newer GitHub Release from Settings, then relaunch
+
 ## [0.2.0] - 2026-12-25
 
 - Replace the full-page UI with a React shell, Vietnamese default, and eight destinations

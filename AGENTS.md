@@ -23,7 +23,7 @@ Definition of done for code: fmt, clippy `-D warnings`, and `cargo test`.
 
 | Area | Why |
 |------|-----|
-| Modem credentials, cookies, session tokens | Secret. Memory only. Never write to disk or logs |
+| Modem credentials, cookies, session tokens | Secret. Cookies and tokens stay in memory. Password may live in the OS keychain after login-once. Never write secrets to settings, logs, docs, or Git |
 | Router mutations (block, kick, QoS writes) | Can drop household devices off the network |
 | Code signing keys, notarization secrets, GitHub release tokens | Supply-chain / distribution |
 | Cutting a GitHub Release | Owner action after a real Mac/Windows build exists |

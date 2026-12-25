@@ -1,4 +1,4 @@
-use crate::models::{HistoryPoint, HistorySeries, NetEvent};
+use crate::models::{HistoryPoint, HistorySeries, NamedHistory, NetEvent};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -8,10 +8,21 @@ const KEEP_SECS: u64 = 30 * 24 * 3600;
 const GAP_SECS: u64 = 120;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+struct LinkRate {
+    name: String,
+    download_mbps: Option<f64>,
+    upload_mbps: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Sample {
     at: u64,
     download_mbps: Option<f64>,
     upload_mbps: Option<f64>,
+    #[serde(default)]
+    ssid: Vec<LinkRate>,
+    #[serde(default)]
+    lan: Vec<LinkRate>,
 }
 
 pub struct HistoryStore {
@@ -19,6 +30,7 @@ pub struct HistoryStore {
     samples: Vec<Sample>,
     pub events: Vec<NetEvent>,
     pub ssid_prev: BTreeMap<u32, (u64, u64, u64)>,
+    pub lan_prev: BTreeMap<u32, (u64, u64, u64)>,
     pub seen_macs: Vec<String>,
     pub wan_ip: Option<String>,
     pub wan_up: Option<bool>,
@@ -57,6 +69,7 @@ impl HistoryStore {
             samples,
             events,
             ssid_prev: BTreeMap::new(),
+            lan_prev: BTreeMap::new(),
             seen_macs: Vec::new(),
             wan_ip: None,
             wan_up: None,
@@ -68,10 +81,61 @@ impl HistoryStore {
     }
 
     pub fn push_sample(&mut self, at: u64, download_mbps: Option<f64>, upload_mbps: Option<f64>) {
+        if self
+            .samples
+            .last()
+            .is_some_and(|s| at.saturating_sub(s.at) < 2)
+        {
+            return;
+        }
         self.samples.push(Sample {
             at,
             download_mbps,
             upload_mbps,
+            ssid: Vec::new(),
+            lan: Vec::new(),
+        });
+        self.prune(at);
+        self.flush_hour(at);
+    }
+
+    pub fn attach_links(
+        &mut self,
+        at: u64,
+        ssid: Vec<(String, Option<f64>, Option<f64>)>,
+        lan: Vec<(String, Option<f64>, Option<f64>)>,
+    ) {
+        let ssid = ssid
+            .into_iter()
+            .map(|(name, download_mbps, upload_mbps)| LinkRate {
+                name,
+                download_mbps,
+                upload_mbps,
+            })
+            .collect::<Vec<_>>();
+        let lan = lan
+            .into_iter()
+            .map(|(name, download_mbps, upload_mbps)| LinkRate {
+                name,
+                download_mbps,
+                upload_mbps,
+            })
+            .collect::<Vec<_>>();
+        if let Some(last) = self.samples.last_mut()
+            && at.saturating_sub(last.at) <= 20
+        {
+            last.ssid = ssid;
+            last.lan = lan;
+            let hour_at = last.at;
+            self.flush_hour(hour_at);
+            return;
+        }
+        self.samples.push(Sample {
+            at,
+            download_mbps: None,
+            upload_mbps: None,
+            ssid,
+            lan,
         });
         self.prune(at);
         self.flush_hour(at);
@@ -124,6 +188,8 @@ impl HistoryStore {
                 None
             },
             points,
+            ssid: named_series(&self.samples, start, |s| &s.ssid),
+            lan: named_series(&self.samples, start, |s| &s.lan),
         }
     }
 
@@ -161,6 +227,51 @@ impl HistoryStore {
     }
 }
 
+fn named_series(
+    samples: &[Sample],
+    start: u64,
+    pick: impl Fn(&Sample) -> &[LinkRate],
+) -> Vec<NamedHistory> {
+    let mut names = Vec::new();
+    for sample in samples.iter().filter(|s| s.at >= start) {
+        for row in pick(sample) {
+            if !names.iter().any(|name| name == &row.name) {
+                names.push(row.name.clone());
+            }
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let mut points = Vec::new();
+            let mut prev = None;
+            for sample in samples.iter().filter(|s| s.at >= start) {
+                let Some(row) = pick(sample).iter().find(|row| row.name == name) else {
+                    continue;
+                };
+                if let Some(prev_at) = prev
+                    && sample.at.saturating_sub(prev_at) > GAP_SECS
+                {
+                    points.push(HistoryPoint {
+                        at: prev_at + 1,
+                        download_mbps: None,
+                        upload_mbps: None,
+                        gap: true,
+                    });
+                }
+                points.push(HistoryPoint {
+                    at: sample.at,
+                    download_mbps: row.download_mbps,
+                    upload_mbps: row.upload_mbps,
+                    gap: false,
+                });
+                prev = Some(sample.at);
+            }
+            NamedHistory { name, points }
+        })
+        .collect()
+}
+
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -188,6 +299,35 @@ mod tests {
         store.push_sample(now, Some(2.0), Some(0.3));
         let series = store.series(24);
         assert!(series.points.iter().any(|p| p.gap));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn skips_a_second_sample_inside_two_seconds() {
+        let dir = std::env::temp_dir().join(format!("hnd-history-skip-{}", now_secs()));
+        let mut store = HistoryStore::load(&dir);
+        let now = now_secs();
+        store.push_sample(now, Some(1.0), Some(0.2));
+        store.push_sample(now + 1, Some(9.0), Some(9.0));
+        assert_eq!(store.series(24).points.len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn attaches_ssid_rates_to_the_latest_wan_sample() {
+        let dir = std::env::temp_dir().join(format!("hnd-history-link-{}", now_secs()));
+        let mut store = HistoryStore::load(&dir);
+        let now = now_secs();
+        store.push_sample(now, Some(1.0), Some(0.2));
+        store.attach_links(
+            now + 1,
+            vec![("Home".into(), Some(3.0), Some(0.4))],
+            vec![("LAN1".into(), Some(1.5), Some(0.1))],
+        );
+        let series = store.series(24);
+        assert_eq!(series.ssid[0].name, "Home");
+        assert_eq!(series.ssid[0].points[0].download_mbps, Some(3.0));
+        assert_eq!(series.lan[0].name, "LAN1");
         let _ = fs::remove_dir_all(dir);
     }
 }
