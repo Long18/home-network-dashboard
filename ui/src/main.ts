@@ -556,7 +556,7 @@ async function renderPage() {
     else if (page === "traffic") await trafficView(root);
     else if (page === "qos") await qosView(root);
     else if (page === "wireless") await wirelessView(root);
-    else if (page === "dhcp") await simpleList(root, "get_dhcp", ["hostname", "ip", "mac"]);
+    else if (page === "dhcp") await dhcpView(root);
     else if (page === "firewall") await firewallView(root);
     else if (page === "parental") await parentalView(root);
     else if (page === "guest") await guestView(root);
@@ -959,26 +959,24 @@ async function qosView(root: Element) {
   });
 }
 
-async function simpleList(root: Element, cmd: string, keys: string[]) {
-  const needed = cmd === "get_wireless" ? "wireless" : cmd === "get_dhcp" ? "dhcp" : "";
-  const title = cmd === "get_wireless" ? "Wireless" : "DHCP & DNS";
-  const lead =
-    cmd === "get_wireless"
-      ? "SSIDs and channels come from the modem radio table. Passwords are never shown."
-      : "Current leases come from the device table. Pool ranges come from the DHCP page when the modem exposes them.";
-  if (needed && cap(needed) !== "available") {
-    root.innerHTML = `${pageHead(title, "This router does not expose that data.")}<div class="card"><p class="warn">Unsupported</p></div>`;
+async function dhcpView(root: Element) {
+  if (cap("dhcp") !== "available") {
+    root.innerHTML = `${pageHead("DHCP & DNS", "This router does not expose that data.")}<div class="card"><p class="warn">Unsupported</p></div>`;
     return;
   }
-  const rows = await invoke<Record<string, unknown>[]>(cmd);
-  root.innerHTML = `${pageHead(title, lead)}
-    <div class="card">${
-      rows.length
-        ? `<table class="devtable"><thead><tr>${keys.map((k) => `<th>${k}</th>`).join("")}</tr></thead><tbody>${rows
-            .map((r) => `<tr>${keys.map((k) => `<td>${esc(String(r[k] ?? ""))}</td>`).join("")}</tr>`)
-            .join("")}</tbody></table>`
-        : `<p class="muted">No entries.</p>`
-    }</div>`;
+  const leases = await invoke<Record<string, unknown>[]>("get_dhcp");
+  const pools = await invoke<Record<string, unknown>[]>("get_dhcp_pools").catch(() => []);
+  const reserved = await invoke<Record<string, unknown>[]>("get_static_dhcp").catch(() => []);
+  const table = (rows: Record<string, unknown>[], keys: string[]) =>
+    rows.length
+      ? `<table class="devtable"><thead><tr>${keys.map((k) => `<th>${k}</th>`).join("")}</tr></thead><tbody>${rows
+          .map((r) => `<tr>${keys.map((k) => `<td>${esc(String(r[k] ?? ""))}</td>`).join("")}</tr>`)
+          .join("")}</tbody></table>`
+      : `<p class="muted">No entries.</p>`;
+  root.innerHTML = `${pageHead("DHCP & DNS", "Clients currently on the network. Address pools and fixed reservations are listed separately.")}
+    <div class="card"><strong>Clients</strong>${table(leases, ["hostname", "ip", "mac"])}</div>
+    <div class="card" style="margin-top:12px"><strong>Address pools</strong>${table(pools, ["hostname", "ip"])}</div>
+    <div class="card" style="margin-top:12px"><strong>Fixed reservations</strong>${table(reserved, ["hostname", "ip", "mac"])}</div>`;
 }
 
 async function wirelessView(root: Element) {

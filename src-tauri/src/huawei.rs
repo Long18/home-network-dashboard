@@ -877,10 +877,9 @@ impl HuaweiState {
     pub async fn wan(&self) -> AppResult<WanStatus> {
         let cfg = self.page_ok("/html/bbsp/wan/wan.asp").await;
         let info = self.page_ok("/html/bbsp/waninfo/waninfo.asp").await;
-        let body = cfg
-            .as_deref()
-            .or(info.as_deref())
-            .ok_or_else(|| AppError::new("UNSUPPORTED", "WAN status is not available."))?;
+        if cfg.is_none() && info.is_none() {
+            return Err(AppError::new("UNSUPPORTED", "WAN status is not available."));
+        }
         let cache = self
             .page_ok("/html/bbsp/common/wan_list_cache_wan.asp")
             .await;
@@ -906,8 +905,9 @@ impl HuaweiState {
             .await
             .as_deref()
             .and_then(parse_ntp);
+        let connected = wan_link_up(ip.as_deref());
         Ok(WanStatus {
-            connected: ip.is_some() || body.to_ascii_lowercase().contains("connected"),
+            connected,
             ip,
             gateway,
             dns,
@@ -1022,7 +1022,7 @@ impl HuaweiState {
     }
 
     pub async fn dhcp(&self) -> AppResult<Vec<DhcpLease>> {
-        let mut leases: Vec<DhcpLease> = self
+        Ok(self
             .devices()
             .await?
             .into_iter()
@@ -1036,14 +1036,15 @@ impl HuaweiState {
                 },
                 expires: None,
             })
-            .collect();
-        if let Some(body) = self.page_ok("/html/bbsp/dhcpinfo/dhcpinfo.asp").await {
-            leases.extend(parse_dhcp_pools(&body));
-        }
-        if let Ok(reserved) = self.static_dhcp().await {
-            leases.extend(reserved);
-        }
-        Ok(leases)
+            .collect())
+    }
+
+    pub async fn dhcp_pools(&self) -> AppResult<Vec<DhcpLease>> {
+        let body = self
+            .page_ok("/html/bbsp/dhcpinfo/dhcpinfo.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "DHCP pools are not available."))?;
+        Ok(parse_dhcp_pools(&body))
     }
 
     pub async fn firewall(&self) -> AppResult<Vec<FirewallRule>> {
@@ -1107,7 +1108,7 @@ fn host_name_for(body: &str, mac: &str) -> Option<String> {
     let lower = body.to_ascii_lowercase();
     let mac = mac.to_ascii_lowercase();
     let idx = lower.find(&mac)?;
-    let window = &body[idx.saturating_sub(220)..(idx + 220).min(body.len())];
+    let window = crate::parse::char_window(body, idx.saturating_sub(220), idx + 220);
     let re = regex::Regex::new(r#"(?i)HostName["']?\s*[:=]\s*["']([^"']*)["']"#).ok()?;
     re.captures(window).map(|c| decode_js(&c[1]))
 }

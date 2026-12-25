@@ -843,7 +843,10 @@ async fn get_static_dhcp(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, S
             expires: None,
         }]);
     }
-    Ok(vec![])
+    Err(map_err(AppError::new(
+        "UNAUTHENTICATED",
+        "Cần đăng nhập để đọc IP cố định.",
+    )))
 }
 
 #[tauri::command]
@@ -869,14 +872,24 @@ async fn get_wan(state: State<'_, AppState>) -> Result<WanStatus, String> {
             _ => unreachable!(),
         };
     }
-    Ok(WanStatus {
-        ip: Some("192.0.2.1".into()),
-        gateway: Some("192.0.2.254".into()),
-        connected: true,
-        dns: Some("192.0.2.53".into()),
-        ddns: Some("off · demo".into()),
-        ntp: Some("time.example".into()),
-    })
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(WanStatus {
+            ip: Some("192.0.2.1".into()),
+            gateway: Some("192.0.2.254".into()),
+            connected: true,
+            dns: Some("192.0.2.53".into()),
+            ddns: Some("off · demo".into()),
+            ntp: Some("time.example".into()),
+        });
+    }
+    Err(map_err(AppError::new(
+        "UNAUTHENTICATED",
+        "Cần đăng nhập để đọc WAN.",
+    )))
 }
 
 #[tauri::command]
@@ -891,7 +904,17 @@ async fn get_dmz(state: State<'_, AppState>) -> Result<Option<String>, String> {
         put_huawei(&state, hw).await;
         return result;
     }
-    Ok(None)
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(None);
+    }
+    Err(map_err(AppError::new(
+        "UNAUTHENTICATED",
+        "Cần đăng nhập để đọc DMZ.",
+    )))
 }
 
 #[tauri::command]
@@ -918,7 +941,10 @@ async fn get_stations(state: State<'_, AppState>) -> Result<Vec<WlanStation>, St
             rx_rate: Some(130),
         }]);
     }
-    Ok(vec![])
+    Err(map_err(AppError::new(
+        "UNAUTHENTICATED",
+        "Cần đăng nhập để đọc máy Wi-Fi.",
+    )))
 }
 
 #[tauri::command]
@@ -953,7 +979,10 @@ async fn get_eth_ports(state: State<'_, AppState>) -> Result<Vec<EthPort>, Strin
             },
         ]);
     }
-    Ok(vec![])
+    Err(map_err(AppError::new(
+        "UNAUTHENTICATED",
+        "Cần đăng nhập để đọc cổng LAN.",
+    )))
 }
 
 #[tauri::command]
@@ -968,12 +997,22 @@ async fn get_optic(state: State<'_, AppState>) -> Result<OpticStatus, String> {
         put_huawei(&state, hw).await;
         return result;
     }
-    Ok(OpticStatus {
-        link: "Up".into(),
-        tx_power: "2.0".into(),
-        rx_power: "-18.0".into(),
-        temperature: "40".into(),
-    })
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(OpticStatus {
+            link: "Up".into(),
+            tx_power: "2.0".into(),
+            rx_power: "-18.0".into(),
+            temperature: "40".into(),
+        });
+    }
+    Err(map_err(AppError::new(
+        "UNAUTHENTICATED",
+        "Cần đăng nhập để đọc tín hiệu quang.",
+    )))
 }
 
 #[tauri::command]
@@ -988,10 +1027,20 @@ async fn get_guest(state: State<'_, AppState>) -> Result<GuestStatus, String> {
         put_huawei(&state, hw).await;
         return result;
     }
-    Ok(GuestStatus {
-        ssid: "Guest".into(),
-        enabled: true,
-    })
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(GuestStatus {
+            ssid: "Guest".into(),
+            enabled: true,
+        });
+    }
+    Err(map_err(AppError::new(
+        "UNAUTHENTICATED",
+        "Cần đăng nhập để đọc Wi-Fi khách.",
+    )))
 }
 
 #[tauri::command]
@@ -1040,6 +1089,36 @@ async fn get_wireless(state: State<'_, AppState>) -> Result<Vec<WirelessRadio>, 
             "Wireless is not available.",
         ))),
     }
+}
+
+#[tauri::command]
+async fn get_dhcp_pools(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, String> {
+    let live = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Huawei(h) if h.session.is_some()
+    );
+    if live {
+        let hw = take_huawei(&state).await?;
+        let result = hw.dhcp_pools().await.map_err(map_err);
+        put_huawei(&state, hw).await;
+        return result;
+    }
+    let demo = matches!(
+        &state.inner.lock().await.backend,
+        Backend::Mock(m) if m.authenticated
+    );
+    if demo {
+        return Ok(vec![DhcpLease {
+            mac: String::new(),
+            ip: "192.0.2.2 – 192.0.2.254".into(),
+            hostname: "DHCP pool".into(),
+            expires: None,
+        }]);
+    }
+    Err(map_err(AppError::new(
+        "UNSUPPORTED",
+        "DHCP pools are not available.",
+    )))
 }
 
 #[tauri::command]
@@ -1237,6 +1316,7 @@ pub fn run() {
             get_dmz,
             get_wireless,
             get_dhcp,
+            get_dhcp_pools,
             get_firewall,
             get_port_forwards,
             get_system_log,
@@ -1257,15 +1337,12 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "calls the modem on this LAN; run with --ignored on the owner's machine"]
     async fn live_huawei_probe_when_modem_answers() {
-        match crate::huawei::HuaweiState::probe("https://192.168.1.1").await {
-            Ok(info) => {
-                assert_eq!(info.provider, "huawei");
-                assert!(info.model.unwrap_or_default().contains("HG8041"));
-            }
-            Err(_) => {
-                // Modem is optional in CI and on machines that are not on this LAN.
-            }
-        }
+        let info = crate::huawei::HuaweiState::probe("https://192.168.1.1")
+            .await
+            .expect("modem answers");
+        assert_eq!(info.provider, "huawei");
+        assert!(info.model.unwrap_or_default().contains("HG8041"));
     }
 }

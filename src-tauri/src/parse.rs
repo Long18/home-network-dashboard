@@ -45,6 +45,19 @@ pub fn norm_mac(mac: &str) -> String {
     mac.trim().to_lowercase().replace('-', ":")
 }
 
+/// Byte offsets that stay on UTF-8 boundaries when slicing modem pages.
+pub fn char_window(body: &str, start: usize, end: usize) -> &str {
+    let mut start = start.min(body.len());
+    let mut end = end.min(body.len()).max(start);
+    while start > 0 && !body.is_char_boundary(start) {
+        start -= 1;
+    }
+    while end < body.len() && !body.is_char_boundary(end) {
+        end += 1;
+    }
+    &body[start..end]
+}
+
 pub fn valid_ipv4(ip: &str) -> bool {
     let parts: Vec<_> = ip.split('.').collect();
     parts.len() == 4
@@ -577,8 +590,15 @@ pub fn parse_optic(body: &str) -> Option<(String, String, String, String)> {
 pub fn parse_guest_ssid(body: &str) -> Option<(String, bool)> {
     parse_wlan(body)
         .into_iter()
-        .find(|r| r.ssid.to_ascii_lowercase().contains("guest") || !r.ssid.is_empty())
+        .find(|r| r.ssid.to_ascii_lowercase().contains("guest"))
         .map(|r| (r.ssid, r.enabled))
+}
+
+/// Internet WAN is up when a public address is present. Do not search the page
+/// for "connected": "Disconnected" contains that word, and other WAN rows can
+/// say Disconnected while the internet session is up.
+pub fn wan_link_up(ip: Option<&str>) -> bool {
+    ip.is_some_and(|ip| valid_ipv4(ip) && ip != "0.0.0.0" && !ip.starts_with("192.168."))
 }
 
 pub fn parse_wan_ip(body: &str) -> Option<String> {
@@ -595,7 +615,7 @@ pub fn parse_wan_ip(body: &str) -> Option<String> {
             continue;
         }
         let at = cap.get(0)?.start();
-        let window = &body[at.saturating_sub(500)..(at + 240).min(body.len())];
+        let window = char_window(body, at.saturating_sub(500), at + 240);
         if window.contains("INTERNET") {
             return Some(ip);
         }
@@ -977,6 +997,30 @@ mod tests {
             parse_ddns("new stDdns('','0','dyndns','','80','','members.dyndns.org');"),
             Some((false, "dyndns".into()))
         );
+    }
+
+    #[test]
+    fn guest_ssid_ignores_the_home_network() {
+        let home = "new stWlan('IGD.WLAN1','1','Home','Home','WPA','','','AES','PSK','','','','','6','','11n','','','100','1','0','1','3','1')";
+        assert!(parse_guest_ssid(home).is_none());
+        let guest = "new stWlan('IGD.WLAN2','1','GuestNet','GuestNet','WPA','','','AES','PSK','','','','','6','','11n','','','100','1','0','1','3','1')";
+        assert_eq!(parse_guest_ssid(guest), Some(("GuestNet".into(), true)));
+    }
+
+    #[test]
+    fn wan_disconnected_is_not_treated_as_up() {
+        assert!(!wan_link_up(None));
+        assert!(!wan_link_up(Some("192.168.1.1")));
+        assert!(wan_link_up(Some("192.0.2.8")));
+    }
+
+    #[test]
+    fn char_window_keeps_vietnamese_names_intact() {
+        let body = "Máy của Long 02:00:00:00:00:01 HostName='Phòng khách'";
+        let at = body.find("02:00").unwrap();
+        let window = char_window(body, at.saturating_sub(8), at + 12);
+        assert!(window.contains("02:00"));
+        assert!(std::str::from_utf8(window.as_bytes()).is_ok());
     }
 
     #[test]
