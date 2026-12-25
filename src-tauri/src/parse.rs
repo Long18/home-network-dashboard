@@ -477,6 +477,51 @@ pub fn parse_eth_ports(body: &str) -> Vec<crate::models::EthPort> {
     out
 }
 
+pub fn parse_ssid_traffic(body: &str) -> Vec<crate::models::SsidTraffic> {
+    let mut names = std::collections::BTreeMap::new();
+    for radio in parse_wlan(body) {
+        if let Some(index) = wlan_index(&radio.id) {
+            names.insert(index, radio.ssid);
+        }
+    }
+    let mut out = Vec::new();
+    for cap in Regex::new(r"new stPacketInfo\(([^)]*)\)")
+        .expect("static regex")
+        .captures_iter(body)
+    {
+        let a = js_args(&cap[1]);
+        if a.len() < 5 {
+            continue;
+        }
+        let Some(index) = wlan_index(&a[0]) else {
+            continue;
+        };
+        let Ok(sent) = a[1].parse::<u64>() else {
+            continue;
+        };
+        let Ok(received) = a[3].parse::<u64>() else {
+            continue;
+        };
+        out.push(crate::models::SsidTraffic {
+            index,
+            ssid: names
+                .get(&index)
+                .cloned()
+                .unwrap_or_else(|| format!("WLAN{index}")),
+            sent,
+            received,
+            upload_mbps: None,
+            download_mbps: None,
+        });
+    }
+    out
+}
+
+fn wlan_index(id: &str) -> Option<u32> {
+    let re = Regex::new(r"(?i)(?:WLANConfiguration|WLAN)\.?(\d+)").ok()?;
+    re.captures(id)?.get(1)?.as_str().parse().ok()
+}
+
 pub fn parse_wlan(body: &str) -> Vec<WirelessRadio> {
     let mut out = Vec::new();
     for cap in Regex::new(r"new stWlan\(([^)]*)\)")
@@ -811,6 +856,7 @@ mod tests {
     const QOS: &str = include_str!("../fixtures/qossmart.asp");
     const WAN: &str = include_str!("../fixtures/wanstat.asp");
     const CONNTRACK: &str = include_str!("../fixtures/conntrack.txt");
+    const WLANINFO: &str = include_str!("../fixtures/wlaninfo.asp");
 
     #[test]
     fn parses_redacted_devices() {
@@ -960,6 +1006,10 @@ mod tests {
         assert_eq!(radios[0].ssid, "Home");
         assert_eq!(radios[0].channel, Some(6));
         assert!(radios[0].enabled);
+        let counters = parse_ssid_traffic(WLANINFO);
+        assert_eq!(counters[0].ssid, "Home");
+        assert_eq!(counters[0].sent, 1200);
+        assert_eq!(counters[0].received, 3400);
         let dhcp = "var MainDhcpInfos = new Array(new MainDhcpInfo('LAN','1','192.0.2.2','192.0.2.254'),null);";
         let pools = parse_dhcp_pools(dhcp);
         assert_eq!(pools[0].ip, "192.0.2.2 – 192.0.2.254");

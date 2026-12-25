@@ -10,6 +10,8 @@ pub struct LocalStore {
     pub router_url: String,
     pub provider: String,
     pub theme: String,
+    #[serde(default = "default_language")]
+    pub language: String,
     pub protected: Vec<String>,
     pub nicknames: std::collections::BTreeMap<String, String>,
     pub log: Vec<LogEntry>,
@@ -21,11 +23,16 @@ impl Default for LocalStore {
             router_url: "https://192.168.1.1".into(),
             provider: "auto".into(),
             theme: "auto".into(),
+            language: "vi".into(),
             protected: vec![],
             nicknames: Default::default(),
             log: vec![],
         }
     }
+}
+
+fn default_language() -> String {
+    "vi".into()
 }
 
 impl LocalStore {

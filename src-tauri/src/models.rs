@@ -336,6 +336,96 @@ pub struct Snapshot {
     pub local_macs: Vec<String>,
     pub protected: Vec<String>,
     pub theme: String,
+    pub language: String,
+    pub session_expired: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reading<T> {
+    pub value: Option<T>,
+    pub source: String,
+    pub at: String,
+    pub reason: Option<String>,
+}
+
+impl<T> Reading<T> {
+    pub fn missing(source: &str, reason: impl Into<String>, at: String) -> Self {
+        Self {
+            value: None,
+            source: source.into(),
+            at,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SsidTraffic {
+    pub index: u32,
+    pub ssid: String,
+    pub sent: u64,
+    pub received: u64,
+    pub upload_mbps: Option<f64>,
+    pub download_mbps: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPoint {
+    pub at: u64,
+    pub download_mbps: Option<f64>,
+    pub upload_mbps: Option<f64>,
+    pub gap: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySeries {
+    pub hours: u32,
+    pub points: Vec<HistoryPoint>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetEvent {
+    pub at: String,
+    pub kind: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertItem {
+    pub kind: String,
+    pub severity: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnoseStep {
+    pub id: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnoseReport {
+    pub steps: Vec<DiagnoseStep>,
+    pub failed: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewReadings {
+    pub traffic: Reading<TrafficSample>,
+    pub wan: Reading<WanStatus>,
+    pub system: Reading<SystemStatus>,
+    pub optic: Reading<OpticStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

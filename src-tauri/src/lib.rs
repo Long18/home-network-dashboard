@@ -1,4 +1,8 @@
+mod adapter;
+mod collect;
+pub mod discover;
 mod error;
+mod history;
 mod huawei;
 mod lan;
 mod mock;
@@ -8,6 +12,8 @@ mod parse;
 mod store;
 mod update;
 
+pub use discover::{DiscoverReport, run as discover_router};
+
 use crate::error::{AppError, AppResult};
 use crate::huawei::HuaweiState;
 use crate::lan::{is_host_identity, local_macs};
@@ -16,27 +22,32 @@ use crate::models::*;
 use crate::openwrt::OpenWrtState;
 use crate::store::LocalStore;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::{Manager, State};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
-enum Backend {
+pub(crate) enum Backend {
     None,
     Mock(MockState),
-    Huawei(HuaweiState),
-    OpenWrt(OpenWrtState),
+    Huawei(Arc<Mutex<HuaweiState>>),
+    OpenWrt(Arc<Mutex<OpenWrtState>>),
 }
 
-struct Inner {
-    store: LocalStore,
-    config_dir: PathBuf,
-    backend: Backend,
-    router: RouterInfo,
-    lock: Option<LoginLock>,
-    capabilities: Capabilities,
+pub(crate) struct Inner {
+    pub(crate) store: LocalStore,
+    pub(crate) config_dir: PathBuf,
+    pub(crate) backend: Backend,
+    pub(crate) router: RouterInfo,
+    pub(crate) lock: Option<LoginLock>,
+    pub(crate) capabilities: Capabilities,
+    pub(crate) session_expired: bool,
 }
 
 pub struct AppState {
-    inner: Mutex<Inner>,
+    pub(crate) inner: Mutex<Inner>,
+    pub(crate) history: Mutex<history::HistoryStore>,
+    pub(crate) collecting: std::sync::atomic::AtomicBool,
+    pub(crate) alerts: Mutex<Vec<AlertItem>>,
 }
 
 fn map_err(err: AppError) -> String {
@@ -68,40 +79,76 @@ fn apply_local(inner: &Inner, mut devices: Vec<Device>) -> Vec<Device> {
     devices
 }
 
-fn snapshot(inner: &Inner) -> Snapshot {
-    let (authenticated, username, provider, demo) = match &inner.backend {
-        Backend::None => (false, None, inner.router.provider.clone(), false),
-        Backend::Mock(m) => (m.authenticated, m.username.clone(), m.kind.clone(), true),
-        Backend::Huawei(h) => (
-            h.session.is_some(),
-            h.session.as_ref().map(|s| s.username.clone()),
-            "huawei".into(),
-            false,
-        ),
-        Backend::OpenWrt(o) => (
-            o.token.is_some(),
-            o.username.clone(),
-            "openwrt".into(),
-            false,
-        ),
+async fn snapshot(state: &AppState) -> Snapshot {
+    let (backend, router, lock, capabilities, theme, language, session_expired, protected, local) = {
+        let inner = state.inner.lock().await;
+        let backend = match &inner.backend {
+            Backend::None => None,
+            Backend::Mock(m) => Some((
+                m.authenticated,
+                m.username.clone(),
+                m.kind.clone(),
+                true,
+                None,
+                None,
+            )),
+            Backend::Huawei(h) => {
+                Some((false, None, "huawei".into(), false, Some(h.clone()), None))
+            }
+            Backend::OpenWrt(o) => {
+                Some((false, None, "openwrt".into(), false, None, Some(o.clone())))
+            }
+        };
+        (
+            backend,
+            inner.router.clone(),
+            inner.lock.clone(),
+            inner.capabilities.clone(),
+            inner.store.theme.clone(),
+            inner.store.language.clone(),
+            inner.session_expired,
+            protected_macs(&inner),
+            local_macs(),
+        )
+    };
+    let (authenticated, username, provider, demo) = match backend {
+        None => (false, None, router.provider.clone(), false),
+        Some((auth, user, provider, demo, huawei, openwrt)) => {
+            if let Some(h) = huawei {
+                let h = h.lock().await;
+                (
+                    h.session.is_some(),
+                    h.session.as_ref().map(|s| s.username.clone()),
+                    provider,
+                    demo,
+                )
+            } else if let Some(o) = openwrt {
+                let o = o.lock().await;
+                (o.token.is_some(), o.username.clone(), provider, demo)
+            } else {
+                (auth, user, provider, demo)
+            }
+        }
     };
     Snapshot {
         authenticated,
         username,
         provider,
         demo,
-        router: inner.router.clone(),
-        lock: inner.lock.clone(),
-        capabilities: inner.capabilities.clone(),
-        local_macs: local_macs(),
-        protected: protected_macs(inner),
-        theme: inner.store.theme.clone(),
+        router,
+        lock,
+        capabilities,
+        local_macs: local,
+        protected,
+        theme,
+        language,
+        session_expired,
     }
 }
 
 #[tauri::command]
 async fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
-    Ok(snapshot(&*state.inner.lock().await))
+    Ok(snapshot(&state).await)
 }
 
 #[tauri::command]
@@ -117,7 +164,8 @@ async fn save_settings(
     inner.store.provider = provider;
     inner.store.theme = theme;
     persist(&inner);
-    Ok(snapshot(&inner))
+    drop(inner);
+    Ok(snapshot(&state).await)
 }
 
 #[tauri::command]
@@ -132,7 +180,8 @@ async fn set_nickname(
         .nicknames
         .insert(crate::parse::norm_mac(&mac), name);
     persist(&inner);
-    Ok(snapshot(&inner))
+    drop(inner);
+    Ok(snapshot(&state).await)
 }
 
 #[tauri::command]
@@ -144,7 +193,8 @@ async fn set_protected(
     let mut inner = state.inner.lock().await;
     inner.store.protect(&mac, on);
     persist(&inner);
-    Ok(snapshot(&inner))
+    drop(inner);
+    Ok(snapshot(&state).await)
 }
 
 #[tauri::command]
@@ -176,7 +226,8 @@ async fn detect_router(
             _ => Capabilities::unknown(),
         };
         inner.lock = None;
-        return Ok(snapshot(&inner));
+        drop(inner);
+        return Ok(snapshot(&state).await);
     }
     let url = {
         let inner = state.inner.lock().await;
@@ -194,7 +245,8 @@ async fn detect_router(
             inner.backend = backend;
             inner.capabilities = caps;
             inner.lock = None;
-            Ok(snapshot(&inner))
+            drop(inner);
+            Ok(snapshot(&state).await)
         }
         Err(err) => {
             inner.router = RouterInfo {
@@ -225,7 +277,7 @@ async fn detect(url: &str, prefer: &str) -> AppResult<(RouterInfo, Backend, Capa
     {
         let state = HuaweiState::new(url.into())?;
         let caps = state.capabilities.clone();
-        return Ok((info, Backend::Huawei(state), caps));
+        return Ok((info, Backend::Huawei(Arc::new(Mutex::new(state))), caps));
     }
     if prefer == "openwrt" || prefer == "auto" {
         let http_url = if url.starts_with("https://") {
@@ -237,7 +289,7 @@ async fn detect(url: &str, prefer: &str) -> AppResult<(RouterInfo, Backend, Capa
             if let Ok(info) = OpenWrtState::probe(&candidate).await {
                 let state = OpenWrtState::new(candidate)?;
                 let caps = state.capabilities.clone();
-                return Ok((info, Backend::OpenWrt(state), caps));
+                return Ok((info, Backend::OpenWrt(Arc::new(Mutex::new(state))), caps));
             }
         }
     }
@@ -280,72 +332,53 @@ async fn login(
                 inner.capabilities = mock.capabilities();
                 inner.store.push_log("login", &username, true, "demo");
                 persist(&inner);
-                Ok(snapshot(&inner))
+                drop(inner);
+                Ok(snapshot(&state).await)
             } else {
                 unreachable!()
             }
         }
         Kind::Huawei => {
-            let mut hw = {
-                let mut inner = state.inner.lock().await;
-                match std::mem::replace(&mut inner.backend, Backend::None) {
-                    Backend::Huawei(h) => h,
-                    other => {
-                        inner.backend = other;
-                        return Err(map_err(AppError::new(
-                            "UNSUPPORTED_DEVICE",
-                            "Không phải Huawei.",
-                        )));
-                    }
-                }
-            };
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.login(&username, &password).await;
+            let caps = hw.capabilities.clone();
+            let lock = hw.login_lock.clone();
+            drop(hw);
             let mut inner = state.inner.lock().await;
             match result {
                 Ok(()) => {
-                    inner.capabilities = hw.capabilities.clone();
+                    inner.capabilities = caps;
                     inner.lock = None;
+                    inner.session_expired = false;
                     inner.store.push_log("login", &username, true, "huawei");
-                    inner.backend = Backend::Huawei(hw);
                     persist(&inner);
-                    Ok(snapshot(&inner))
+                    drop(inner);
+                    Ok(snapshot(&state).await)
                 }
                 Err(err) => {
-                    inner.lock = hw.login_lock.clone();
+                    inner.lock = lock;
                     inner.store.push_log("login", &username, false, &err.code);
-                    inner.backend = Backend::Huawei(hw);
                     persist(&inner);
                     Err(map_err(err))
                 }
             }
         }
         Kind::OpenWrt => {
-            let mut ow = {
-                let mut inner = state.inner.lock().await;
-                match std::mem::replace(&mut inner.backend, Backend::None) {
-                    Backend::OpenWrt(o) => o,
-                    other => {
-                        inner.backend = other;
-                        return Err(map_err(AppError::new(
-                            "UNSUPPORTED_DEVICE",
-                            "Không phải OpenWrt.",
-                        )));
-                    }
-                }
-            };
+            let mut ow = lock_openwrt(&state).await?;
             let result = ow.login(&username, &password).await;
+            let caps = ow.capabilities.clone();
+            drop(ow);
             let mut inner = state.inner.lock().await;
             match result {
                 Ok(()) => {
-                    inner.capabilities = ow.capabilities.clone();
+                    inner.capabilities = caps;
                     inner.store.push_log("login", &username, true, "openwrt");
-                    inner.backend = Backend::OpenWrt(ow);
                     persist(&inner);
-                    Ok(snapshot(&inner))
+                    drop(inner);
+                    Ok(snapshot(&state).await)
                 }
                 Err(err) => {
                     inner.store.push_log("login", &username, false, &err.code);
-                    inner.backend = Backend::OpenWrt(ow);
                     persist(&inner);
                     Err(map_err(err))
                 }
@@ -357,36 +390,43 @@ async fn login(
 #[tauri::command]
 async fn logout(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let backend = {
-        let mut inner = state.inner.lock().await;
-        std::mem::replace(&mut inner.backend, Backend::None)
-    };
-    let backend = match backend {
-        Backend::Huawei(mut h) => {
-            h.logout().await;
-            Backend::Huawei(h)
+        let inner = state.inner.lock().await;
+        match &inner.backend {
+            Backend::Huawei(h) => Some(h.clone()),
+            Backend::OpenWrt(o) => {
+                let o = o.clone();
+                drop(inner);
+                o.lock().await.logout().await;
+                return finish_logout(&state, true).await;
+            }
+            Backend::Mock(_) | Backend::None => None,
         }
-        Backend::OpenWrt(mut o) => {
-            o.logout().await;
-            Backend::OpenWrt(o)
-        }
-        Backend::Mock(_) => Backend::None,
-        Backend::None => Backend::None,
     };
-    let mut inner = state.inner.lock().await;
-    if matches!(backend, Backend::None) {
-        inner.router = RouterInfo {
-            reachable: false,
-            provider: "unknown".into(),
-            model: None,
-            version: None,
-            url: inner.store.router_url.clone(),
-        };
-        inner.capabilities = Capabilities::unknown();
+    if let Some(h) = backend {
+        h.lock().await.logout().await;
+        return finish_logout(&state, true).await;
     }
-    inner.backend = backend;
-    inner.store.push_log("logout", "session", true, "");
-    persist(&inner);
-    Ok(snapshot(&inner))
+    finish_logout(&state, false).await
+}
+
+async fn finish_logout(state: &AppState, keep_backend: bool) -> Result<Snapshot, String> {
+    {
+        let mut inner = state.inner.lock().await;
+        if !keep_backend {
+            inner.backend = Backend::None;
+            inner.router = RouterInfo {
+                reachable: false,
+                provider: "unknown".into(),
+                model: None,
+                version: None,
+                url: inner.store.router_url.clone(),
+            };
+            inner.capabilities = Capabilities::unknown();
+        }
+        inner.store.push_log("logout", "session", true, "");
+        persist(&inner);
+    }
+    Ok(snapshot(state).await)
 }
 
 #[tauri::command]
@@ -421,14 +461,14 @@ async fn list_devices(state: State<'_, AppState>) -> Result<Vec<Device>, String>
             let hw_devices = {
                 let inner = state.inner.lock().await;
                 match &inner.backend {
-                    Backend::Huawei(h) => h.devices().await.map_err(map_err)?,
+                    Backend::Huawei(h) => h.lock().await.devices().await.map_err(map_err)?,
                     _ => unreachable!(),
                 }
             };
             let filter = {
                 let inner = state.inner.lock().await;
                 match &inner.backend {
-                    Backend::Huawei(h) => h.mac_filter().await.ok(),
+                    Backend::Huawei(h) => h.lock().await.mac_filter().await.ok(),
                     _ => None,
                 }
             };
@@ -446,7 +486,7 @@ async fn list_devices(state: State<'_, AppState>) -> Result<Vec<Device>, String>
         Kind::OpenWrt => {
             let inner = state.inner.lock().await;
             match &inner.backend {
-                Backend::OpenWrt(o) => o.devices().await.map_err(map_err)?,
+                Backend::OpenWrt(o) => o.lock().await.devices().await.map_err(map_err)?,
                 _ => unreachable!(),
             }
         }
@@ -460,7 +500,7 @@ async fn get_mac_filter(state: State<'_, AppState>) -> Result<MacFilter, String>
     let inner = state.inner.lock().await;
     match &inner.backend {
         Backend::Mock(m) => m.mac_filter().map_err(map_err),
-        Backend::Huawei(h) => h.mac_filter().await.map_err(map_err),
+        Backend::Huawei(h) => h.lock().await.mac_filter().await.map_err(map_err),
         Backend::OpenWrt(_) => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "MAC filter Huawei không có trên OpenWrt.",
@@ -491,9 +531,9 @@ async fn set_block(state: State<'_, AppState>, mac: String, block: bool) -> Resu
             }
         }
         Kind::Huawei => {
-            let mut hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.set_block(&mac, block, &protected).await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
         Kind::Other => Err(map_err(AppError::new(
@@ -536,18 +576,18 @@ async fn kick_device(state: State<'_, AppState>, mac: String) -> Result<(), Stri
             }
         }
         Kind::Huawei => {
-            let mut hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.kick(&mac, &protected).await.map_err(map_err);
             let caps = hw.capabilities.clone();
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
+            drop(hw);
             state.inner.lock().await.capabilities = caps;
             result
         }
         Kind::OpenWrt => {
-            let mut ow = take_openwrt(&state).await?;
+            let mut ow = lock_openwrt(&state).await?;
             let result = ow.kick(&mac, &protected).await.map_err(map_err);
             let caps = ow.capabilities.clone();
-            put_openwrt(&state, ow).await;
             state.inner.lock().await.capabilities = caps;
             result
         }
@@ -559,40 +599,51 @@ async fn kick_device(state: State<'_, AppState>, mac: String) -> Result<(), Stri
     result
 }
 
-async fn take_huawei(state: &State<'_, AppState>) -> Result<HuaweiState, String> {
-    let mut inner = state.inner.lock().await;
-    match std::mem::replace(&mut inner.backend, Backend::None) {
-        Backend::Huawei(h) => Ok(h),
-        other => {
-            inner.backend = other;
-            Err(map_err(AppError::new(
-                "UNSUPPORTED_DEVICE",
-                "Không phải Huawei.",
-            )))
+async fn lock_huawei(state: &State<'_, AppState>) -> Result<OwnedMutexGuard<HuaweiState>, String> {
+    let arc = {
+        let inner = state.inner.lock().await;
+        match &inner.backend {
+            Backend::Huawei(h) => h.clone(),
+            _ => {
+                return Err(map_err(AppError::new(
+                    "UNSUPPORTED_DEVICE",
+                    "Không phải Huawei.",
+                )));
+            }
         }
-    }
+    };
+    Ok(arc.lock_owned().await)
 }
 
-async fn put_huawei(state: &State<'_, AppState>, hw: HuaweiState) {
-    state.inner.lock().await.backend = Backend::Huawei(hw);
-}
-
-async fn take_openwrt(state: &State<'_, AppState>) -> Result<OpenWrtState, String> {
-    let mut inner = state.inner.lock().await;
-    match std::mem::replace(&mut inner.backend, Backend::None) {
-        Backend::OpenWrt(o) => Ok(o),
-        other => {
-            inner.backend = other;
-            Err(map_err(AppError::new(
-                "UNSUPPORTED_DEVICE",
-                "Không phải OpenWrt.",
-            )))
+async fn lock_openwrt(
+    state: &State<'_, AppState>,
+) -> Result<OwnedMutexGuard<OpenWrtState>, String> {
+    let arc = {
+        let inner = state.inner.lock().await;
+        match &inner.backend {
+            Backend::OpenWrt(o) => o.clone(),
+            _ => {
+                return Err(map_err(AppError::new(
+                    "UNSUPPORTED_DEVICE",
+                    "Không phải OpenWrt.",
+                )));
+            }
         }
-    }
+    };
+    Ok(arc.lock_owned().await)
 }
 
-async fn put_openwrt(state: &State<'_, AppState>, ow: OpenWrtState) {
-    state.inner.lock().await.backend = Backend::OpenWrt(ow);
+async fn note_huawei_expiry(state: &State<'_, AppState>, hw: &mut HuaweiState) {
+    if !hw.take_expired() {
+        return;
+    }
+    hw.session = None;
+    let mut inner = state.inner.lock().await;
+    inner.session_expired = true;
+    inner
+        .store
+        .push_log("session", "modem", false, "SESSION_EXPIRED");
+    persist(&inner);
 }
 
 #[tauri::command]
@@ -609,7 +660,7 @@ async fn get_qos(state: State<'_, AppState>) -> Result<QosState, String> {
                 m.require_qos()
             }
         }
-        Backend::Huawei(h) => h.qos().await.map_err(map_err),
+        Backend::Huawei(h) => h.lock().await.qos().await.map_err(map_err),
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "QoS DSCP không khả dụng.",
@@ -666,9 +717,9 @@ async fn set_qos(
             }
         }
         Kind::Huawei => {
-            let mut hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.set_qos(&mac, dscp, enabled).await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
         Kind::Other => Err(map_err(AppError::new(
@@ -701,16 +752,14 @@ async fn get_traffic(state: State<'_, AppState>) -> Result<TrafficSample, String
             }
         }
         Kind::Huawei => {
-            let mut hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.traffic().await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
         Kind::OpenWrt => {
-            let mut ow = take_openwrt(&state).await?;
-            let result = ow.traffic().await.map_err(map_err);
-            put_openwrt(&state, ow).await;
-            result
+            let mut ow = lock_openwrt(&state).await?;
+            ow.traffic().await.map_err(map_err)
         }
         Kind::None => Err(map_err(AppError::new("UNAUTHENTICATED", "Chưa kết nối."))),
     }
@@ -739,17 +788,17 @@ async fn get_destinations(state: State<'_, AppState>) -> Result<Destinations, St
             }
         }
         Kind::Huawei => {
-            let mut hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let dest = hw.destinations().await;
             let caps = hw.capabilities.clone();
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             state.inner.lock().await.capabilities.destinations = caps.destinations;
             Ok(dest)
         }
         Kind::OpenWrt => {
             let inner = state.inner.lock().await;
             match &inner.backend {
-                Backend::OpenWrt(o) => Ok(o.destinations().await),
+                Backend::OpenWrt(o) => Ok(o.lock().await.destinations().await),
                 _ => unreachable!(),
             }
         }
@@ -767,17 +816,17 @@ async fn get_system(state: State<'_, AppState>) -> Result<SystemStatus, String> 
     let kind = {
         let inner = state.inner.lock().await;
         match &inner.backend {
-            Backend::Huawei(h) if h.session.is_some() => 1,
+            Backend::Huawei(h) if h.lock().await.session.is_some() => 1,
             Backend::Mock(m) if m.authenticated => 0,
-            Backend::OpenWrt(o) if o.token.is_some() => 2,
+            Backend::OpenWrt(o) if o.lock().await.token.is_some() => 2,
             _ => 3,
         }
     };
     match kind {
         1 => {
-            let hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.system().await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
         0 => Ok(SystemStatus {
@@ -790,7 +839,7 @@ async fn get_system(state: State<'_, AppState>) -> Result<SystemStatus, String> 
         2 => {
             let inner = state.inner.lock().await;
             match &inner.backend {
-                Backend::OpenWrt(o) => o.system().await.map_err(map_err),
+                Backend::OpenWrt(o) => o.lock().await.system().await.map_err(map_err),
                 _ => Ok(SystemStatus::default()),
             }
         }
@@ -807,9 +856,9 @@ async fn get_parental(state: State<'_, AppState>) -> Result<ParentalState, Strin
         }
         Backend::Huawei(_) => {
             drop(inner);
-            let hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.parental().await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
         _ => Err(map_err(AppError::new(
@@ -821,14 +870,11 @@ async fn get_parental(state: State<'_, AppState>) -> Result<ParentalState, Strin
 
 #[tauri::command]
 async fn get_static_dhcp(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, String> {
-    let live = matches!(
-        &state.inner.lock().await.backend,
-        Backend::Huawei(h) if h.session.is_some()
-    );
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
     if live {
-        let hw = take_huawei(&state).await?;
+        let mut hw = lock_huawei(&state).await?;
         let result = hw.static_dhcp().await.map_err(map_err);
-        put_huawei(&state, hw).await;
+        note_huawei_expiry(&state, &mut hw).await;
         return result;
     }
     let demo = matches!(
@@ -851,24 +897,18 @@ async fn get_static_dhcp(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, S
 
 #[tauri::command]
 async fn get_wan(state: State<'_, AppState>) -> Result<WanStatus, String> {
-    let live = matches!(
-        &state.inner.lock().await.backend,
-        Backend::Huawei(h) if h.session.is_some()
-    );
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
     if live {
-        let hw = take_huawei(&state).await?;
+        let mut hw = lock_huawei(&state).await?;
         let result = hw.wan().await.map_err(map_err);
-        put_huawei(&state, hw).await;
+        note_huawei_expiry(&state, &mut hw).await;
         return result;
     }
-    let openwrt = matches!(
-        &state.inner.lock().await.backend,
-        Backend::OpenWrt(o) if o.token.is_some()
-    );
+    let openwrt = matches!(&state.inner.lock().await.backend, Backend::OpenWrt(_));
     if openwrt {
         let inner = state.inner.lock().await;
         return match &inner.backend {
-            Backend::OpenWrt(o) => o.wan().await.map_err(map_err),
+            Backend::OpenWrt(o) => o.lock().await.wan().await.map_err(map_err),
             _ => unreachable!(),
         };
     }
@@ -894,14 +934,11 @@ async fn get_wan(state: State<'_, AppState>) -> Result<WanStatus, String> {
 
 #[tauri::command]
 async fn get_dmz(state: State<'_, AppState>) -> Result<Option<String>, String> {
-    let live = matches!(
-        &state.inner.lock().await.backend,
-        Backend::Huawei(h) if h.session.is_some()
-    );
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
     if live {
-        let hw = take_huawei(&state).await?;
+        let mut hw = lock_huawei(&state).await?;
         let result = hw.dmz().await.map_err(map_err);
-        put_huawei(&state, hw).await;
+        note_huawei_expiry(&state, &mut hw).await;
         return result;
     }
     let demo = matches!(
@@ -919,14 +956,11 @@ async fn get_dmz(state: State<'_, AppState>) -> Result<Option<String>, String> {
 
 #[tauri::command]
 async fn get_stations(state: State<'_, AppState>) -> Result<Vec<WlanStation>, String> {
-    let live = matches!(
-        &state.inner.lock().await.backend,
-        Backend::Huawei(h) if h.session.is_some()
-    );
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
     if live {
-        let hw = take_huawei(&state).await?;
+        let mut hw = lock_huawei(&state).await?;
         let result = hw.stations().await.map_err(map_err);
-        put_huawei(&state, hw).await;
+        note_huawei_expiry(&state, &mut hw).await;
         return result;
     }
     let demo = matches!(
@@ -949,14 +983,11 @@ async fn get_stations(state: State<'_, AppState>) -> Result<Vec<WlanStation>, St
 
 #[tauri::command]
 async fn get_eth_ports(state: State<'_, AppState>) -> Result<Vec<EthPort>, String> {
-    let live = matches!(
-        &state.inner.lock().await.backend,
-        Backend::Huawei(h) if h.session.is_some()
-    );
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
     if live {
-        let hw = take_huawei(&state).await?;
+        let mut hw = lock_huawei(&state).await?;
         let result = hw.eth_ports().await.map_err(map_err);
-        put_huawei(&state, hw).await;
+        note_huawei_expiry(&state, &mut hw).await;
         return result;
     }
     let demo = matches!(
@@ -987,14 +1018,11 @@ async fn get_eth_ports(state: State<'_, AppState>) -> Result<Vec<EthPort>, Strin
 
 #[tauri::command]
 async fn get_optic(state: State<'_, AppState>) -> Result<OpticStatus, String> {
-    let live = matches!(
-        &state.inner.lock().await.backend,
-        Backend::Huawei(h) if h.session.is_some()
-    );
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
     if live {
-        let hw = take_huawei(&state).await?;
+        let mut hw = lock_huawei(&state).await?;
         let result = hw.optic().await.map_err(map_err);
-        put_huawei(&state, hw).await;
+        note_huawei_expiry(&state, &mut hw).await;
         return result;
     }
     let demo = matches!(
@@ -1017,14 +1045,11 @@ async fn get_optic(state: State<'_, AppState>) -> Result<OpticStatus, String> {
 
 #[tauri::command]
 async fn get_guest(state: State<'_, AppState>) -> Result<GuestStatus, String> {
-    let live = matches!(
-        &state.inner.lock().await.backend,
-        Backend::Huawei(h) if h.session.is_some()
-    );
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
     if live {
-        let hw = take_huawei(&state).await?;
+        let mut hw = lock_huawei(&state).await?;
         let result = hw.guest().await.map_err(map_err);
-        put_huawei(&state, hw).await;
+        note_huawei_expiry(&state, &mut hw).await;
         return result;
     }
     let demo = matches!(
@@ -1049,7 +1074,7 @@ async fn get_wireless(state: State<'_, AppState>) -> Result<Vec<WirelessRadio>, 
         let inner = state.inner.lock().await;
         match &inner.backend {
             Backend::Mock(m) if m.authenticated => 0,
-            Backend::Huawei(h) if h.session.is_some() => 1,
+            Backend::Huawei(h) if h.lock().await.session.is_some() => 1,
             Backend::OpenWrt(_) => 2,
             _ => 3,
         }
@@ -1072,15 +1097,15 @@ async fn get_wireless(state: State<'_, AppState>) -> Result<Vec<WirelessRadio>, 
             },
         ]),
         1 => {
-            let hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.wireless().await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
         2 => {
             let inner = state.inner.lock().await;
             match &inner.backend {
-                Backend::OpenWrt(o) => o.wireless().await.map_err(map_err),
+                Backend::OpenWrt(o) => o.lock().await.wireless().await.map_err(map_err),
                 _ => unreachable!(),
             }
         }
@@ -1093,14 +1118,11 @@ async fn get_wireless(state: State<'_, AppState>) -> Result<Vec<WirelessRadio>, 
 
 #[tauri::command]
 async fn get_dhcp_pools(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, String> {
-    let live = matches!(
-        &state.inner.lock().await.backend,
-        Backend::Huawei(h) if h.session.is_some()
-    );
+    let live = matches!(&state.inner.lock().await.backend, Backend::Huawei(_));
     if live {
-        let hw = take_huawei(&state).await?;
+        let mut hw = lock_huawei(&state).await?;
         let result = hw.dhcp_pools().await.map_err(map_err);
-        put_huawei(&state, hw).await;
+        note_huawei_expiry(&state, &mut hw).await;
         return result;
     }
     let demo = matches!(
@@ -1137,12 +1159,12 @@ async fn get_dhcp(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, String> 
             .collect()),
         Backend::Huawei(_) => {
             drop(inner);
-            let hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.dhcp().await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
-        Backend::OpenWrt(o) => o.dhcp().await.map_err(map_err),
+        Backend::OpenWrt(o) => o.lock().await.dhcp().await.map_err(map_err),
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "DHCP is not available.",
@@ -1166,12 +1188,12 @@ async fn get_firewall(state: State<'_, AppState>) -> Result<Vec<FirewallRule>, S
         }]),
         Backend::Huawei(_) => {
             drop(inner);
-            let hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.firewall().await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
-        Backend::OpenWrt(o) => o.firewall().await.map_err(map_err),
+        Backend::OpenWrt(o) => o.lock().await.firewall().await.map_err(map_err),
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "Firewall is not available.",
@@ -1186,12 +1208,12 @@ async fn get_port_forwards(state: State<'_, AppState>) -> Result<Vec<PortForward
         Backend::Mock(m) if m.authenticated => Ok(vec![]),
         Backend::Huawei(_) => {
             drop(inner);
-            let hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.port_forwards().await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
-        Backend::OpenWrt(o) => o.port_forwards().await.map_err(map_err),
+        Backend::OpenWrt(o) => o.lock().await.port_forwards().await.map_err(map_err),
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "Port forward is not available.",
@@ -1206,12 +1228,12 @@ async fn get_system_log(state: State<'_, AppState>) -> Result<Vec<String>, Strin
         Backend::Mock(m) if m.authenticated => Ok(vec!["demo: session log line".into()]),
         Backend::Huawei(_) => {
             drop(inner);
-            let hw = take_huawei(&state).await?;
+            let mut hw = lock_huawei(&state).await?;
             let result = hw.system_log().await.map_err(map_err);
-            put_huawei(&state, hw).await;
+            note_huawei_expiry(&state, &mut hw).await;
             result
         }
-        Backend::OpenWrt(o) => o.system_log().await.map_err(map_err),
+        Backend::OpenWrt(o) => o.lock().await.system_log().await.map_err(map_err),
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "System log không khả dụng.",
@@ -1260,6 +1282,48 @@ fn app_version() -> String {
     env!("CARGO_PKG_VERSION").into()
 }
 
+#[tauri::command]
+async fn set_language(state: State<'_, AppState>, language: String) -> Result<Snapshot, String> {
+    let language = if language == "en" { "en" } else { "vi" };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.store.language = language.into();
+        persist(&inner);
+    }
+    Ok(snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn get_history(state: State<'_, AppState>, hours: u32) -> Result<HistorySeries, String> {
+    Ok(state.history.lock().await.series(hours))
+}
+
+#[tauri::command]
+async fn get_events(state: State<'_, AppState>) -> Result<Vec<NetEvent>, String> {
+    Ok(state.history.lock().await.events.clone())
+}
+
+#[tauri::command]
+async fn get_alerts(state: State<'_, AppState>) -> Result<Vec<AlertItem>, String> {
+    collect::collect_once(&state).await;
+    Ok(state.alerts.lock().await.clone())
+}
+
+#[tauri::command]
+async fn get_ssid_traffic(state: State<'_, AppState>) -> Result<Vec<SsidTraffic>, String> {
+    collect::ssid_rates(&state).await
+}
+
+#[tauri::command]
+async fn diagnose_network(state: State<'_, AppState>) -> Result<DiagnoseReport, String> {
+    Ok(collect::diagnose(&state).await)
+}
+
+#[tauri::command]
+async fn get_overview(state: State<'_, AppState>) -> Result<OverviewReadings, String> {
+    collect::overview(&state).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1284,7 +1348,23 @@ pub fn run() {
                     backend: Backend::None,
                     lock: None,
                     capabilities: Capabilities::unknown(),
+                    session_expired: false,
                 }),
+                history: Mutex::new(history::HistoryStore::load(
+                    &app.path()
+                        .app_config_dir()
+                        .unwrap_or_else(|_| PathBuf::from(".")),
+                )),
+                collecting: std::sync::atomic::AtomicBool::new(false),
+                alerts: Mutex::new(Vec::new()),
+            });
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = handle.state::<AppState>();
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                    collect::collect_once(&state).await;
+                }
             });
             Ok(())
         })
@@ -1322,7 +1402,14 @@ pub fn run() {
             get_system_log,
             check_internet,
             check_update,
-            app_version
+            app_version,
+            set_language,
+            get_history,
+            get_events,
+            get_alerts,
+            get_ssid_traffic,
+            diagnose_network,
+            get_overview
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -15,13 +15,14 @@ pub struct HuaweiSession {
 }
 
 pub struct HuaweiState {
-    pub client: LanClient,
+    pub(crate) client: LanClient,
     pub url: String,
     pub session: Option<HuaweiSession>,
     pub traffic: Option<TrafficMem>,
     pub managed_qos: HashMap<String, Vec<String>>,
     pub capabilities: Capabilities,
     pub login_lock: Option<LoginLock>,
+    expired: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone)]
@@ -42,7 +43,20 @@ impl HuaweiState {
             managed_qos: HashMap::new(),
             capabilities: Capabilities::huawei_base(),
             login_lock: None,
+            expired: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    pub fn take_expired(&self) -> bool {
+        self.expired
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn note_body(&self, body: &str) {
+        if self.session.is_some() && (body.contains("txt_Password") || body.contains("login.cgi")) {
+            self.expired
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     }
 
     pub async fn probe(url: &str) -> AppResult<RouterInfo> {
@@ -64,7 +78,7 @@ impl HuaweiState {
         })
     }
 
-    fn cookie(&self) -> AppResult<&str> {
+    pub(crate) fn cookie(&self) -> AppResult<&str> {
         self.session
             .as_ref()
             .map(|s| s.cookie.as_str())
@@ -72,9 +86,12 @@ impl HuaweiState {
     }
 
     async fn get(&self, path: &str) -> AppResult<crate::lan::LanResponse> {
-        self.client
+        let res = self
+            .client
             .get(&join_url(&self.url, path), Some(self.cookie()?))
-            .await
+            .await?;
+        self.note_body(&res.body);
+        Ok(res)
     }
 
     async fn post_form(
@@ -840,6 +857,21 @@ impl HuaweiState {
             }
         }
         Ok(status)
+    }
+
+    pub async fn ssid_traffic(&self) -> AppResult<Vec<crate::models::SsidTraffic>> {
+        let body = self
+            .page_ok("/html/amp/wlaninfo/wlaninfo.asp")
+            .await
+            .ok_or_else(|| AppError::new("UNSUPPORTED", "Không đọc được wlaninfo.asp."))?;
+        let rows = parse_ssid_traffic(&body);
+        if rows.is_empty() {
+            return Err(AppError::new(
+                "UNSUPPORTED",
+                "wlaninfo.asp không có bộ đếm stPacketInfo.",
+            ));
+        }
+        Ok(rows)
     }
 
     pub async fn wireless(&self) -> AppResult<Vec<WirelessRadio>> {
