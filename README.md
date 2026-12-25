@@ -13,6 +13,8 @@ Local Mac and Windows app for a home modem or OpenWrt router. Latest builds ship
 - Show destinations only when the adapter can read conntrack, DNS, or a session table
 - Apply Huawei QoS DSCP marking when the firmware exposes it
 - OpenWrt: DHCP, wireless, firewall, and port forward when ubus can read them
+- History, alerts, and step diagnosis while the app is open
+- Vietnamese by default, with an English toggle
 
 Unsupported capabilities stay labeled Unsupported. DSCP is not a per-device Mbps cap. The app does not invent numbers the router does not provide.
 
@@ -44,6 +46,8 @@ Do not commit modem passwords, cookies, or real device inventories. Session cred
 
 - [Product notes](docs/product.md)
 - [Decisions](docs/decisions.md)
+- [Endpoints](docs/endpoints.md)
+- [Feature matrix](docs/feature-matrix.md)
 - [Security](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
 - Agent rules: [AGENTS.md](AGENTS.md)

@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+- Replace the full-page UI with a React shell, Vietnamese default, and eight destinations
+- Keep modem sessions locked across overlapping reads and clear an expired Huawei session
+- Record WAN samples while the app is open and show gaps instead of inventing history
+- Show per-SSID counters only when wlaninfo exposes stPacketInfo
+- Add join/leave events, optic and signal alerts, and a four-step network diagnosis
+- Stop showing demo WAN, optic, and guest readings when no live session exists
+
 ## [0.1.1] - 2026-12-25
 
 - Serialize macOS release jobs and create the GitHub Release once so both Mac targets and SHA256SUMS can finish

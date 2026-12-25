@@ -17,3 +17,8 @@ One row per decision. Newer rows win if they conflict.
 | 2026-12-25 | Release workflow creates one GitHub Release, then builds Windows and Mac sequentially for Mac targets | Two macos-latest jobs contended for runners and were cancelled before SHA256SUMS |
 | 2026-12-25 | v0.1.0 is published on GitHub Releases | First Mac and Windows artifacts shipped unsigned with SHA256SUMS |
 | 2026-12-25 | Release Mac jobs use macos-15 | v0.1.1 macos-aarch64 queued 15 minutes with no runner and was cancelled, so Intel was skipped and SHA256SUMS never uploaded |
+| 2026-12-25 | UI moved to React 19 with goey-toast and Motion | The previous full-page redraw lost focus and scroll; goey-toast requires React |
+| 2026-12-25 | Default language is Vietnamese | Owner approved the 0.2.0 plan |
+| 2026-12-25 | History stays in hourly JSON for 30 days | Enough for 24h/7d/30d without adding SQLite |
+| 2026-12-25 | New modem writes stay disabled | Plan allows only confirmed existing writes until a supervised test |
+| 2026-12-25 | Live modem crawl is still unverified | One admin login was rejected; the Wi-Fi-labeled secret was not retried |
