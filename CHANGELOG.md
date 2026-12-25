@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 - Restore the full sidebar and live Huawei pages after the React rewrite
 - Filter Devices by online or offline, then multi-select to disconnect or block
 - Record WAN, SSID, and LAN-port trends while the process is running; closing the window hides the app
