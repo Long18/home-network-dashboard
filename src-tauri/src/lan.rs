@@ -120,10 +120,12 @@ pub fn join_url(base: &str, path: &str) -> String {
     format!("{}{}", base.trim_end_matches('/'), path)
 }
 
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 fn keep_host_mac(mac: &str) -> bool {
     crate::parse::valid_mac(mac) && mac != "00:00:00:00:00:00" && mac != "02:00:00:00:00:00"
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn push_mac(macs: &mut Vec<String>, raw: &str) {
     let mac = crate::parse::norm_mac(raw);
     if keep_host_mac(&mac) && !macs.contains(&mac) {
