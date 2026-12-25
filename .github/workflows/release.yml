@@ -72,11 +72,11 @@ jobs:
           releaseDraft: false
           prerelease: false
 
-  # Both Mac targets share the scarce macos-latest (Apple Silicon) pool.
-  # Run them one after another so they do not contend for a runner.
+  # v0.1.1 macos-aarch64 sat 15 minutes with no runner and was cancelled.
+  # macos-15 is the current Apple Silicon label and cross-builds the Intel target next.
   macos-aarch64:
     needs: prepare
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -127,7 +127,7 @@ jobs:
 
   macos-x86_64:
     needs: [prepare, macos-aarch64]
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

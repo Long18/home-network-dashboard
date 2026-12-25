@@ -16,3 +16,4 @@ One row per decision. Newer rows win if they conflict.
 | 2026-12-24 | Unsigned Releases are allowed when signing certs are absent | Ship artifacts plus SHA256 rather than blocking the first release |
 | 2026-12-25 | Release workflow creates one GitHub Release, then builds Windows and Mac sequentially for Mac targets | Two macos-latest jobs contended for runners and were cancelled before SHA256SUMS |
 | 2026-12-25 | v0.1.0 is published on GitHub Releases | First Mac and Windows artifacts shipped unsigned with SHA256SUMS |
+| 2026-12-25 | Release Mac jobs use macos-15 | v0.1.1 macos-aarch64 queued 15 minutes with no runner and was cancelled, so Intel was skipped and SHA256SUMS never uploaded |
