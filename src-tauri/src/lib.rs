@@ -20,7 +20,7 @@ pub use discover::{DiscoverReport, run as discover_router};
 
 use crate::error::{AppError, AppResult};
 use crate::huawei::HuaweiState;
-use crate::lan::{is_host_identity, local_macs};
+use crate::lan::{cached_local_ipv4s, cached_local_macs, local_macs};
 use crate::mock::MockState;
 use crate::models::*;
 use crate::openwrt::OpenWrtState;
@@ -98,22 +98,31 @@ fn persist(inner: &Inner) {
 }
 
 fn protected_macs(inner: &Inner) -> Vec<String> {
+    protected_with(inner, &local_macs())
+}
+
+fn protected_with(inner: &Inner, local: &[String]) -> Vec<String> {
     let mut macs = inner.store.protected.clone();
-    for mac in local_macs() {
-        if !macs.contains(&mac) {
-            macs.push(mac);
+    for mac in local {
+        if !macs.contains(mac) {
+            macs.push(mac.clone());
         }
     }
     macs
 }
 
 fn apply_local(inner: &Inner, mut devices: Vec<Device>) -> Vec<Device> {
-    let protected = protected_macs(inner);
+    let protected = protected_with(inner, &cached_local_macs());
+    let ips = if devices.is_empty() {
+        Vec::new()
+    } else {
+        cached_local_ipv4s()
+    };
     for d in &mut devices {
         if let Some(nick) = inner.store.nicknames.get(&d.mac) {
             d.name = nick.clone();
         }
-        d.protected = protected.iter().any(|m| m == &d.mac) || is_host_identity(&d.mac, &d.ip);
+        d.protected = protected.contains(&d.mac) || ips.contains(&d.ip);
     }
     devices
 }
@@ -138,6 +147,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
                 Some((false, None, "openwrt".into(), false, None, Some(o.clone())))
             }
         };
+        let local = cached_local_macs();
         (
             backend,
             inner.router.clone(),
@@ -146,8 +156,8 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
             inner.store.theme.clone(),
             inner.store.language.clone(),
             inner.session_expired,
-            protected_macs(&inner),
-            local_macs(),
+            protected_with(&inner, &local),
+            local,
         )
     };
     let (authenticated, username, provider, demo) = match backend {

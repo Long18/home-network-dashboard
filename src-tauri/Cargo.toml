@@ -1,6 +1,6 @@
 [package]
 name = "home-network-dashboard"
-version = "1.0.0"
+version = "1.0.1"
 description = "Local Mac and Windows dashboard for a home modem or OpenWrt router"
 authors = ["William"]
 edition = "2024"

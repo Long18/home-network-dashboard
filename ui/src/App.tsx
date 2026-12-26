@@ -80,21 +80,35 @@ export function App() {
 
   useEffect(() => {
     if (!snap?.authenticated) return;
-    const id = window.setInterval(() => {
-      void invoke<Traffic>("get_traffic").then((row) => {
-        setTraffic(row);
-        if (row.warmup) return;
-        setSamples((prev) => [...prev.slice(-74), { at: Date.now() / 1000, down: row.downloadMbps ?? 0, up: row.uploadMbps ?? 0 }]);
-      }).catch(() => undefined);
-      void refresh().catch(() => undefined);
-    }, 4000);
+    let refreshing = false;
+    let readingTraffic = false;
+    const poll = () => {
+      if (document.hidden) return;
+      if (!readingTraffic) {
+        readingTraffic = true;
+        void invoke<Traffic>("get_traffic").then((row) => {
+          setTraffic(row);
+          if (row.warmup) return;
+          setSamples((prev) => [...prev.slice(-74), { at: Date.now() / 1000, down: row.downloadMbps ?? 0, up: row.uploadMbps ?? 0 }]);
+        }).catch(() => undefined).finally(() => { readingTraffic = false; });
+      }
+      if (!refreshing) {
+        refreshing = true;
+        void refresh().catch(() => undefined).finally(() => { refreshing = false; });
+      }
+    };
+    const id = window.setInterval(poll, 4000);
+    document.addEventListener("visibilitychange", poll);
     void invoke<Traffic>("get_traffic").then(setTraffic).catch(() => undefined);
     void invoke<History>("get_history", { hours: 1 }).then((h) => {
       const since = Date.now() / 1000 - 600;
       const points = toPoints(h.points).filter((p) => p.at >= since);
       setSamples((prev) => (prev.length ? prev : points.slice(-75)));
     }).catch(() => undefined);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", poll);
+    };
   }, [snap?.authenticated]);
 
   const visibleRef = useRef<(id: Page) => boolean>(() => true);

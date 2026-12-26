@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-26
+
+- Hide console windows on Windows and reuse local network addresses to speed up loading
+- Prevent overlapping periodic refreshes and pause them while the window is hidden
+
 ## [1.0.0] - 2026-12-26
 
 - First stable release with a redesigned responsive interface
