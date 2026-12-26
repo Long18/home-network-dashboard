@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 const KEEP_SECS: u64 = 30 * 24 * 3600;
 const GAP_SECS: u64 = 120;
+const MAX_POINTS: u64 = 720;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LinkRate {
@@ -180,16 +181,32 @@ impl HistoryStore {
             });
             prev = Some(sample.at);
         }
+        let bucket = (u64::from(hours) * 3600 / MAX_POINTS).max(1);
+        let peak = |pick: fn(&HistoryPoint) -> Option<f64>| {
+            points.iter().filter_map(pick).reduce(f64::max)
+        };
+        let thin_links = |rows: Vec<NamedHistory>| {
+            rows.into_iter()
+                .map(|r| NamedHistory {
+                    points: thin(&r.points, bucket),
+                    ..r
+                })
+                .collect::<Vec<_>>()
+        };
         HistorySeries {
             hours,
+            peak_download_mbps: peak(|p| p.download_mbps),
+            peak_upload_mbps: peak(|p| p.upload_mbps),
+            downloaded_bytes: total_bytes(&points, |p| p.download_mbps),
+            uploaded_bytes: total_bytes(&points, |p| p.upload_mbps),
             note: if points.is_empty() {
                 Some("Chưa có dữ liệu. Lịch sử chỉ được ghi khi app đang mở.".into())
             } else {
                 None
             },
-            points,
-            ssid: named_series(&self.samples, start, |s| &s.ssid),
-            lan: named_series(&self.samples, start, |s| &s.lan),
+            points: thin(&points, bucket),
+            ssid: thin_links(named_series(&self.samples, start, |s| &s.ssid)),
+            lan: thin_links(named_series(&self.samples, start, |s| &s.lan)),
         }
     }
 
@@ -199,13 +216,12 @@ impl HistoryStore {
         if let Ok(entries) = fs::read_dir(&self.dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.file_name().and_then(|n| n.to_str()) == Some("events.json") {
-                    continue;
-                }
-                let stale = fs::read_to_string(&path)
-                    .ok()
-                    .and_then(|s| serde_json::from_str::<Vec<Sample>>(&s).ok())
-                    .is_some_and(|rows| rows.iter().all(|s| s.at < cut));
+                // Files are named by hour, so age is known without reading them.
+                let stale = path
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .is_some_and(|hour| (hour + 1) * 3600 <= cut);
                 if stale {
                     let _ = fs::remove_file(path);
                 }
@@ -225,6 +241,32 @@ impl HistoryStore {
             let _ = fs::write(self.dir.join(format!("{hour}.json")), json);
         }
     }
+}
+
+/// Averages samples that share a time bucket. Gap markers are kept.
+fn thin(points: &[HistoryPoint], bucket: u64) -> Vec<HistoryPoint> {
+    let mean = |rows: &[HistoryPoint], pick: fn(&HistoryPoint) -> Option<f64>| {
+        let v: Vec<f64> = rows.iter().filter_map(pick).collect();
+        (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+    };
+    points
+        .chunk_by(|a, b| !a.gap && !b.gap && a.at / bucket == b.at / bucket)
+        .map(|rows| HistoryPoint {
+            at: rows[rows.len() - 1].at,
+            download_mbps: mean(rows, |p| p.download_mbps),
+            upload_mbps: mean(rows, |p| p.upload_mbps),
+            gap: rows[0].gap,
+        })
+        .collect()
+}
+
+/// Each rate covers the time since the previous sample. Time across a gap is not counted.
+fn total_bytes(points: &[HistoryPoint], pick: fn(&HistoryPoint) -> Option<f64>) -> u64 {
+    points
+        .windows(2)
+        .filter(|w| !w[0].gap && !w[1].gap)
+        .filter_map(|w| pick(&w[1]).map(|r| r * (w[1].at - w[0].at) as f64 * 125_000.0))
+        .sum::<f64>() as u64
 }
 
 fn named_series(
@@ -300,6 +342,29 @@ mod tests {
         let series = store.series(24);
         assert!(series.points.iter().any(|p| p.gap));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn totals_skip_gaps_and_thinning_keeps_them() {
+        let p = |at, rate: f64, gap: bool| HistoryPoint {
+            at,
+            download_mbps: (!gap).then_some(rate),
+            upload_mbps: None,
+            gap,
+        };
+        let rows = [
+            p(100, 8.0, false),
+            p(110, 8.0, false),
+            p(111, 0.0, true),
+            p(500, 80.0, false),
+            p(510, 16.0, false),
+        ];
+        // 8 Mbps for 10 s + 16 Mbps for 10 s = 30 MB.
+        assert_eq!(total_bytes(&rows, |p| p.download_mbps), 30_000_000);
+        let thinned = thin(&rows, 100);
+        assert_eq!(thinned.len(), 3);
+        assert!(thinned[1].gap);
+        assert_eq!(thinned[2].download_mbps, Some(48.0));
     }
 
     #[test]

@@ -18,8 +18,10 @@ Compared against the app, UniWRT / UnTangled, and a read-only crawl of this HG80
 | LAN ports and error counters | Implemented | Verified | `ethinfo.asp` |
 | Guest, parental, DHCP, firewall, ALG, DMZ, QoS read | Implemented | Verified | New writes stay off |
 | EasyMesh | Implemented | Verified | Enable flag and topology row count |
-| Destinations and websites | Unsupported | No session or DNS table found | ARP is not browsing history |
-| Per-device internet rate | Unsupported | Firmware does not provide it | Stay unsupported |
+| Data used per range | Implemented | Local estimate | Sums recorded WAN rates; gaps are not counted |
+| Destinations and websites | Unsupported on Huawei | No session or DNS table found | ARP is not browsing history. The Traffic page lists and searches them when an adapter reports conntrack or DNS |
+| Per-device internet rate | Unsupported on Huawei | Huawei firmware does not provide it | ZTE H196A reports per-client rates in Whole home |
+| Whole-home monitoring | Implemented | ZTE verified | Secondary ZTE H196A, Huawei, OpenWrt, or ping-only routers; read-only topology and devices merged by MAC |
 | VPN, Smart Queue, ad blocking | Unsupported | Needs OpenWrt | This ONT cannot run OpenWrt |
 | Root, firmware unlock, config upload | Not done | Research repos describe these | Out of scope |
 

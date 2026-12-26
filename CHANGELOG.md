@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
+- First stable release with a redesigned responsive interface
+- Combine Huawei, OpenWrt, and ZTE H196A routers into a whole-home network map
+- Automatically scan for routers when adding one; only username and password are needed
+- Save or forget passwords in the native macOS Keychain or Windows Credential Manager
+- Prefetch data for all available tabs after signing in
+- Improve in-app updates and automatic restart on macOS and Windows
+
 ## [0.3.0] - 2026-12-25
 
 - Restore the full sidebar and live Huawei pages after the React rewrite

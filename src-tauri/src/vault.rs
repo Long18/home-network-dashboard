@@ -15,19 +15,18 @@ fn entry() -> AppResult<Entry> {
     Entry::new(SERVICE, ACCOUNT).map_err(|e| AppError::new("KEYCHAIN", e.to_string()))
 }
 
-pub fn save(username: &str, password: &str) {
+pub fn save(username: &str, password: &str) -> AppResult<()> {
     if username.is_empty() || password.is_empty() || username == "demo" {
-        return;
+        return Err(AppError::new("KEYCHAIN", "Không có mật khẩu để lưu."));
     }
-    let Ok(payload) = serde_json::to_string(&SavedLogin {
+    let payload = serde_json::to_string(&SavedLogin {
         username: username.into(),
         password: password.into(),
-    }) else {
-        return;
-    };
-    if let Ok(entry) = entry() {
-        let _ = entry.set_password(&payload);
-    }
+    })
+    .map_err(|e| AppError::new("KEYCHAIN", e.to_string()))?;
+    entry()?
+        .set_password(&payload)
+        .map_err(|e| AppError::new("KEYCHAIN", e.to_string()))
 }
 
 pub fn load() -> Option<(String, String)> {
@@ -44,9 +43,42 @@ pub fn username() -> Option<String> {
     load().map(|(user, _)| user)
 }
 
+fn secondary_entry(id: &str) -> Result<Entry, String> {
+    Entry::new(SERVICE, &format!("secondary-router-{id}")).map_err(|e| e.to_string())
+}
+
+pub fn save_secondary(id: &str, username: &str, password: &str) -> Result<(), String> {
+    let payload = serde_json::to_string(&SavedLogin {
+        username: username.into(),
+        password: password.into(),
+    })
+    .map_err(|e| e.to_string())?;
+    secondary_entry(id)?
+        .set_password(&payload)
+        .map_err(|e| e.to_string())
+}
+
+pub fn load_secondary(id: &str) -> Option<(String, String)> {
+    let payload = secondary_entry(id).ok()?.get_password().ok()?;
+    let saved: SavedLogin = serde_json::from_str(&payload).ok()?;
+    Some((saved.username, saved.password))
+}
+
+pub fn clear_secondary(id: &str) -> Result<(), String> {
+    match secondary_entry(id)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 pub fn clear() {
-    if let Ok(entry) = entry() {
-        let _ = entry.delete_credential();
+    let _ = forget();
+}
+
+pub fn forget() -> AppResult<()> {
+    match entry()?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(AppError::new("KEYCHAIN", e.to_string())),
     }
 }
 

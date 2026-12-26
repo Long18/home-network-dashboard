@@ -7,11 +7,14 @@ mod huawei;
 mod lan;
 mod mock;
 mod models;
+mod multi;
 mod openwrt;
 mod parse;
+mod scan;
 mod store;
 mod update;
 mod vault;
+mod zte;
 
 pub use discover::{DiscoverReport, run as discover_router};
 
@@ -54,6 +57,36 @@ pub struct AppState {
     pub(crate) collecting: std::sync::atomic::AtomicBool,
     pub(crate) alerts: Mutex<Vec<AlertItem>>,
     pub(crate) restore_tried: std::sync::atomic::AtomicBool,
+    pub(crate) multi: Mutex<multi::MultiState>,
+    credentials: std::sync::Mutex<Option<(String, String)>>,
+}
+
+fn remember_login(
+    state: &AppState,
+    username: &str,
+    password: &str,
+    remember: bool,
+) -> Result<(), String> {
+    if let Ok(mut c) = state.credentials.lock() {
+        *c = Some((username.into(), password.into()));
+    }
+    let result = if remember {
+        vault::save(username, password)
+    } else {
+        vault::forget()
+    };
+    state
+        .restore_tried
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    result.map_err(|e| {
+        map_err(AppError::new(
+            "KEYCHAIN",
+            format!(
+                "Đã đăng nhập, nhưng không cập nhật được mật khẩu trong keychain: {}",
+                e.message
+            ),
+        ))
+    })
 }
 
 fn map_err(err: AppError) -> String {
@@ -85,7 +118,7 @@ fn apply_local(inner: &Inner, mut devices: Vec<Device>) -> Vec<Device> {
     devices
 }
 
-async fn snapshot(state: &AppState) -> Snapshot {
+pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
     let (backend, router, lock, capabilities, theme, language, session_expired, protected, local) = {
         let inner = state.inner.lock().await;
         let backend = match &inner.backend {
@@ -181,10 +214,13 @@ async fn set_nickname(
     name: String,
 ) -> Result<Snapshot, String> {
     let mut inner = state.inner.lock().await;
-    inner
-        .store
-        .nicknames
-        .insert(crate::parse::norm_mac(&mac), name);
+    let mac = crate::parse::norm_mac(&mac);
+    let name = name.trim();
+    if name.is_empty() {
+        inner.store.nicknames.remove(&mac);
+    } else {
+        inner.store.nicknames.insert(mac, name.into());
+    }
     persist(&inner);
     drop(inner);
     Ok(snapshot(&state).await)
@@ -269,6 +305,43 @@ async fn detect_router(
     }
 }
 
+#[tauri::command]
+async fn scan_main_routers(state: State<'_, AppState>) -> Result<Vec<scan::Found>, String> {
+    let url = state.inner.lock().await.store.router_url.clone();
+    let ips = tauri::async_runtime::spawn_blocking(move || {
+        scan::candidates(&[multi::host(&url)], &lan::local_ipv4s(), true)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut found = scan::scan(ips).await?;
+    found.retain(|f| f.kind == "huawei" || f.kind == "openwrt");
+    Ok(found)
+}
+
+#[tauri::command]
+async fn select_main_router(state: State<'_, AppState>, url: String) -> Result<Snapshot, String> {
+    crate::lan::assert_lan_url(&url).map_err(map_err)?;
+    if snapshot(&state).await.authenticated {
+        return Err(map_err(AppError::new(
+            "AUTHENTICATED",
+            "Hãy đăng xuất trước khi đổi router.",
+        )));
+    }
+    let (info, backend, caps) = detect(&url, "auto").await.map_err(map_err)?;
+    {
+        let mut inner = state.inner.lock().await;
+        inner.router = info;
+        inner.backend = backend;
+        inner.capabilities = caps;
+        inner.lock = None;
+    }
+    // A different router must not receive the previously saved password automatically.
+    state
+        .restore_tried
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(snapshot(&state).await)
+}
+
 fn kind_provider(inner: &Inner) -> String {
     match &inner.backend {
         Backend::Mock(m) if m.kind == "mock-openwrt" => "mock-openwrt".into(),
@@ -310,7 +383,9 @@ async fn login(
     state: State<'_, AppState>,
     username: String,
     password: String,
+    remember: Option<bool>,
 ) -> Result<Snapshot, String> {
+    let remember = remember.unwrap_or(true);
     enum Kind {
         Mock,
         Huawei,
@@ -356,13 +431,11 @@ async fn login(
                     inner.capabilities = caps;
                     inner.lock = None;
                     inner.session_expired = false;
+                    inner.store.router_url = inner.router.url.clone();
                     inner.store.push_log("login", &username, true, "huawei");
                     persist(&inner);
                     drop(inner);
-                    vault::save(&username, &password);
-                    state
-                        .restore_tried
-                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    remember_login(&state, &username, &password, remember)?;
                     Ok(snapshot(&state).await)
                 }
                 Err(err) => {
@@ -385,13 +458,11 @@ async fn login(
             match result {
                 Ok(()) => {
                     inner.capabilities = caps;
+                    inner.store.router_url = inner.router.url.clone();
                     inner.store.push_log("login", &username, true, "openwrt");
                     persist(&inner);
                     drop(inner);
-                    vault::save(&username, &password);
-                    state
-                        .restore_tried
-                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    remember_login(&state, &username, &password, remember)?;
                     Ok(snapshot(&state).await)
                 }
                 Err(err) => {
@@ -431,6 +502,10 @@ async fn logout(state: State<'_, AppState>) -> Result<Snapshot, String> {
 
 async fn finish_logout(state: &AppState, keep_backend: bool) -> Result<Snapshot, String> {
     {
+        let mut multi = state.multi.lock().await;
+        *multi = multi::MultiState::default();
+    }
+    {
         let mut inner = state.inner.lock().await;
         if !keep_backend {
             inner.backend = Backend::None;
@@ -445,6 +520,9 @@ async fn finish_logout(state: &AppState, keep_backend: bool) -> Result<Snapshot,
         }
         inner.store.push_log("logout", "session", true, "");
         persist(&inner);
+    }
+    if let Ok(mut c) = state.credentials.lock() {
+        *c = None;
     }
     vault::clear();
     Ok(snapshot(state).await)
@@ -1350,7 +1428,31 @@ async fn restore_session(state: State<'_, AppState>) -> Result<Snapshot, String>
     {
         return Ok(snapshot(&state).await);
     }
-    login(state, username, password).await
+    login(state, username, password, Some(true)).await
+}
+
+#[tauri::command]
+async fn set_saved_password(state: State<'_, AppState>, save: bool) -> Result<bool, String> {
+    if !save {
+        vault::forget().map_err(map_err)?;
+        return Ok(false);
+    }
+    let snap = snapshot(&state).await;
+    if !snap.authenticated || snap.demo {
+        return Err(map_err(AppError::new(
+            "UNAUTHENTICATED",
+            "Cần đăng nhập router thật để lưu mật khẩu.",
+        )));
+    }
+    let credentials = state.credentials.lock().ok().and_then(|c| c.clone());
+    let Some((username, password)) = credentials else {
+        return Err(map_err(AppError::new(
+            "UNAUTHENTICATED",
+            "Hãy đăng nhập lại để lưu mật khẩu.",
+        )));
+    };
+    vault::save(&username, &password).map_err(map_err)?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -1359,9 +1461,47 @@ async fn check_update() -> Result<UpdateInfo, String> {
 }
 
 #[tauri::command]
-async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
-    let helper = update::stage_update().await.map_err(map_err)?;
-    update::launch_helper(&helper).map_err(map_err)?;
+async fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering;
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err(map_err(AppError::new(
+            "UPDATE_BUSY",
+            "Đang cập nhật ứng dụng.",
+        )));
+    }
+    let staged = update::stage_update().await;
+    let helper = match staged {
+        Ok(h) => h,
+        Err(e) => {
+            INSTALLING.store(false, Ordering::SeqCst);
+            return Err(map_err(e));
+        }
+    };
+    if let Err(e) = update::launch_helper(&helper) {
+        INSTALLING.store(false, Ordering::SeqCst);
+        return Err(map_err(e));
+    }
+    // Close the router session so the restarted app can sign in again.
+    // Keep saved credentials for automatic login.
+    let close = async {
+        let (h, o) = {
+            let inner = state.inner.lock().await;
+            match &inner.backend {
+                Backend::Huawei(h) => (Some(h.clone()), None),
+                Backend::OpenWrt(o) => (None, Some(o.clone())),
+                _ => (None, None),
+            }
+        };
+        if let Some(h) = h {
+            h.lock().await.logout().await;
+        }
+        if let Some(o) = o {
+            o.lock().await.logout().await;
+        }
+        let _m = state.multi.lock().await;
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), close).await;
     app.exit(0);
     Ok(())
 }
@@ -1498,6 +1638,8 @@ pub fn run() {
                 collecting: std::sync::atomic::AtomicBool::new(false),
                 alerts: Mutex::new(Vec::new()),
                 restore_tried: std::sync::atomic::AtomicBool::new(false),
+                multi: Mutex::new(multi::MultiState::default()),
+                credentials: std::sync::Mutex::new(None),
             });
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -1551,9 +1693,12 @@ pub fn run() {
             set_protected,
             get_log,
             detect_router,
+            scan_main_routers,
+            select_main_router,
             login,
             restore_session,
             saved_username,
+            set_saved_password,
             logout,
             list_devices,
             get_mac_filter,
@@ -1590,7 +1735,11 @@ pub fn run() {
             diagnose_network,
             get_overview,
             get_mesh,
-            get_alg
+            get_alg,
+            multi::get_unified_network,
+            multi::save_secondary_router,
+            multi::remove_secondary_router,
+            multi::scan_secondary_routers
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

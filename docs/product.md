@@ -45,9 +45,11 @@ Every mutation needs confirmation, then a read-back of router state.
 ## UX
 
 - Vietnamese is the default language, with an English toggle
-- Sidebar pages: Overview, Network Map, Devices, Traffic, Blocked, Parental, Guest, Wi-Fi, Internet, DHCP, Firewall, QoS, Status, Mesh, Log, Settings
+- Sidebar pages: Overview, Whole home, Network Map, Devices, Traffic, Blocked, Parental, Guest, Wi-Fi, Internet, DHCP, Firewall, QoS, Status, Mesh, Log, Settings
 - Status header with CPU, RAM, WAN rate, and uptime when those readings exist
 - Light/dark/auto, collapsible sidebar, command palette, login card
+- Layout follows the width of the page area: tables become labelled cards when narrow, phones get a bottom bar, and tablets a drawer
+- Shared cards, rows, badges, tables, charts, and dialogs live in `ui/src/parts.tsx`; spacing and colors come from `tokens.css`
 - Destructive actions need a clear confirm
 - Status is text, not color alone
 - Empty, error, and unsupported-capability states are visible

@@ -422,6 +422,10 @@ pub struct HistoryPoint {
 #[serde(rename_all = "camelCase")]
 pub struct HistorySeries {
     pub hours: u32,
+    pub peak_download_mbps: Option<f64>,
+    pub peak_upload_mbps: Option<f64>,
+    pub downloaded_bytes: u64,
+    pub uploaded_bytes: u64,
     pub points: Vec<HistoryPoint>,
     pub note: Option<String>,
     #[serde(default)]

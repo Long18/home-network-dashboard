@@ -238,7 +238,10 @@ pub async fn ssid_rates(state: &AppState) -> Result<Vec<SsidTraffic>, String> {
     Ok(rows)
 }
 
-async fn read_traffic(state: &AppState, kind: RouterAdapter) -> Result<TrafficSample, String> {
+pub(crate) async fn read_traffic(
+    state: &AppState,
+    kind: RouterAdapter,
+) -> Result<TrafficSample, String> {
     match kind {
         RouterAdapter::Demo => {
             let mut inner = state.inner.lock().await;
@@ -261,7 +264,10 @@ async fn read_traffic(state: &AppState, kind: RouterAdapter) -> Result<TrafficSa
     }
 }
 
-async fn read_devices(state: &AppState, kind: RouterAdapter) -> Result<Vec<Device>, String> {
+pub(crate) async fn read_devices(
+    state: &AppState,
+    kind: RouterAdapter,
+) -> Result<Vec<Device>, String> {
     let devices = match kind {
         RouterAdapter::Demo => {
             let inner = state.inner.lock().await;
@@ -290,7 +296,7 @@ async fn read_devices(state: &AppState, kind: RouterAdapter) -> Result<Vec<Devic
     Ok(apply_local(&inner, devices))
 }
 
-async fn read_wan(state: &AppState, kind: RouterAdapter) -> Result<WanStatus, String> {
+pub(crate) async fn read_wan(state: &AppState, kind: RouterAdapter) -> Result<WanStatus, String> {
     match kind {
         RouterAdapter::Huawei => huawei(state)
             .await?
@@ -345,7 +351,10 @@ async fn read_optic(state: &AppState, kind: RouterAdapter) -> Result<OpticStatus
     }
 }
 
-async fn read_system(state: &AppState, kind: RouterAdapter) -> Result<SystemStatus, String> {
+pub(crate) async fn read_system(
+    state: &AppState,
+    kind: RouterAdapter,
+) -> Result<SystemStatus, String> {
     match kind {
         RouterAdapter::Huawei => huawei(state)
             .await?
@@ -373,7 +382,10 @@ async fn read_system(state: &AppState, kind: RouterAdapter) -> Result<SystemStat
     }
 }
 
-async fn read_stations(state: &AppState, kind: RouterAdapter) -> Result<Vec<WlanStation>, String> {
+pub(crate) async fn read_stations(
+    state: &AppState,
+    kind: RouterAdapter,
+) -> Result<Vec<WlanStation>, String> {
     match kind {
         RouterAdapter::Huawei => huawei(state)
             .await?
@@ -432,7 +444,10 @@ async fn read_ssid(state: &AppState, kind: RouterAdapter) -> Result<Vec<SsidTraf
     }
 }
 
-async fn read_eth(state: &AppState, kind: RouterAdapter) -> Result<Vec<EthPort>, String> {
+pub(crate) async fn read_eth(
+    state: &AppState,
+    kind: RouterAdapter,
+) -> Result<Vec<EthPort>, String> {
     match kind {
         RouterAdapter::Huawei => huawei(state)
             .await?

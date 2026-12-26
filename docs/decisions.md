@@ -24,3 +24,7 @@ One row per decision. Newer rows win if they conflict.
 | 2026-12-25 | Live modem crawl is still unverified | One admin login was rejected; the Wi-Fi-labeled secret was not retried |
 | 2026-12-25 | Remember modem login in the OS keychain | Owner asked to sign in once across app restarts; cookies stay in memory |
 | 2026-12-25 | In-app updates download GitHub Release assets and relaunch | Owner asked to update inside the app without a manual reinstall |
+| 2026-12-26 | History is averaged into at most about 720 points per range; peaks and totals use the raw samples | The 30-day view sent every sample to the UI on each refresh |
+| 2026-12-26 | Traffic totals are labelled as estimates | They add up recorded WAN rates and skip time when the app was not running |
+| 2026-12-26 | Enable native keyring backends on macOS and Windows; saving passwords is optional | keyring 3 defaults to a mock store, so saved passwords did not persist across launches |
+| 2026-12-26 | Adding a router starts an unauthenticated LAN scan | The user only needs to enter a username and password; credentials go only to the selected router |

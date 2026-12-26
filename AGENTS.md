@@ -6,7 +6,7 @@ Guidance for coding agents in this repository. `CLAUDE.md` is a symlink to this 
 
 Public MIT app: Tauri 2 + Rust backend, Vite/TypeScript UI in `ui/`. Mac and Windows builds ship on GitHub Releases.
 
-Adapters: Huawei (HG8041X6-class ASP firmware) and OpenWrt ubus. Unknown devices show Unsupported. Do not fake metrics.
+Adapters: Huawei (HG8041X6-class ASP firmware), OpenWrt ubus, and ZTE H196A (secondary router). Unknown devices show Unsupported. Do not fake metrics.
 
 ## Commands
 

@@ -4,7 +4,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const LATEST: &str = "https://api.github.com/repos/Long18/home-network-dashboard/releases/latest";
@@ -381,50 +380,98 @@ fn assert_writable(dir: &Path) -> AppResult<()> {
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn mac_script(pid: u32, package: &Path, target: &Path, dir: &Path) -> String {
+    format!(
+        r#"#!/bin/sh
+PID={pid}
+PKG={pkg}
+APP={app}
+DIR={dir}
+MNT="$DIR/mnt"
+NEW="$APP.update-new"
+OLD="$APP.update-old"
+while kill -0 "$PID" 2>/dev/null; do sleep 0.2; done
+mkdir -p "$MNT"
+case "$PKG" in
+  *.dmg)
+    hdiutil attach -nobrowse -mountpoint "$MNT" "$PKG" >/dev/null
+    SRC=$(find "$MNT" -maxdepth 1 -name '*.app' | head -n 1)
+    ;;
+  *)
+    tar -xzf "$PKG" -C "$MNT"
+    SRC=$(find "$MNT" -maxdepth 2 -name '*.app' | head -n 1)
+    ;;
+esac
+if [ -n "$SRC" ]; then
+  rm -rf "$NEW"
+  if cp -R "$SRC" "$NEW"; then
+    rm -rf "$OLD"
+    if mv "$APP" "$OLD"; then
+      if mv "$NEW" "$APP"; then
+        rm -rf "$OLD"
+        xattr -dr com.apple.quarantine "$APP" >/dev/null 2>&1 || true
+      else
+        mv "$OLD" "$APP"
+      fi
+    fi
+  fi
+  rm -rf "$NEW"
+fi
+case "$PKG" in
+  *.dmg) hdiutil detach "$MNT" >/dev/null 2>&1 || true ;;
+esac
+open "$APP"
+"#,
+        pkg = sh_quote(&package.to_string_lossy()),
+        app = sh_quote(&target.to_string_lossy()),
+        dir = sh_quote(&dir.to_string_lossy()),
+    )
+}
+
 fn write_helper(dir: &Path, package: &Path, _exe: &Path, target: &Path) -> AppResult<PathBuf> {
     let pid = std::process::id();
     #[cfg(target_os = "macos")]
     {
         let helper = dir.join("apply.sh");
-        let body = format!(
-            "#!/bin/sh\nPID={pid}\nPKG={pkg}\nAPP={app}\nDIR={dir}\nMNT=\"$DIR/mnt\"\nwhile kill -0 \"$PID\" 2>/dev/null; do sleep 0.2; done\nmkdir -p \"$MNT\"\nif echo \"$PKG\" | grep -q '\\.dmg$'; then\n  hdiutil attach -nobrowse -mountpoint \"$MNT\" \"$PKG\" >/dev/null\n  SRC=$(find \"$MNT\" -maxdepth 1 -name '*.app' | head -n 1)\nelse\n  tar -xzf \"$PKG\" -C \"$MNT\"\n  SRC=$(find \"$MNT\" -maxdepth 2 -name '*.app' | head -n 1)\nfi\nif [ -z \"$SRC\" ]; then exit 1; fi\nrm -rf \"$APP\"\ncp -R \"$SRC\" \"$APP\"\nxattr -dr com.apple.quarantine \"$APP\" >/dev/null 2>&1 || true\nif echo \"$PKG\" | grep -q '\\.dmg$'; then hdiutil detach \"$MNT\" >/dev/null 2>&1 || true; fi\nopen \"$APP\"\n",
-            pkg = sh_quote(&package.to_string_lossy()),
-            app = sh_quote(&target.to_string_lossy()),
-            dir = sh_quote(&dir.to_string_lossy()),
-        );
+        let body = mac_script(pid, package, target, dir);
         fs::write(&helper, body)
             .map_err(|e| AppError::new("UPDATE_INSTALL_FAILED", e.to_string()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&helper, fs::Permissions::from_mode(0o755));
-        }
         Ok(helper)
     }
     #[cfg(windows)]
     {
-        let helper = dir.join("apply.cmd");
-        let installer = package.to_string_lossy();
-        let launch = target.to_string_lossy();
-        let silent = if package
+        let helper = dir.join("apply.ps1");
+        let quote = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "''"));
+        let msi = package
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("msi"))
-        {
-            format!("msiexec /i \"{installer}\" /qn")
+            .is_some_and(|e| e.eq_ignore_ascii_case("msi"));
+        let install = if msi {
+            format!(
+                "Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', ('\"' + {} + '\"'), '/qn') -Wait",
+                quote(package)
+            )
         } else {
-            format!("\"{installer}\" /S")
+            format!(
+                "Start-Process -FilePath {} -ArgumentList '/S' -Wait",
+                quote(package)
+            )
         };
         let body = format!(
-            "@echo off\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul\r\nif not errorlevel 1 (\r\n  timeout /t 1 /nobreak >nul\r\n  goto wait\r\n)\r\n{silent}\r\nstart \"\" \"{launch}\"\r\n"
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue\r\ntry {{ {install} | Out-Null }} catch {{}}\r\nStart-Process -FilePath {}\r\n",
+            quote(target)
         );
-        fs::write(&helper, body)
+        // Windows PowerShell 5 needs a BOM to read UTF-8 paths correctly.
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(body.as_bytes());
+        fs::write(&helper, bytes)
             .map_err(|e| AppError::new("UPDATE_INSTALL_FAILED", e.to_string()))?;
         Ok(helper)
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (dir, package, _exe, target, pid);
+        let _ = (dir, package, target, pid);
         Err(AppError::new(
             "UPDATE_INSTALL_FAILED",
             "Hệ điều hành này chưa hỗ trợ cập nhật trong app.",
@@ -432,7 +479,7 @@ fn write_helper(dir: &Path, package: &Path, _exe: &Path, target: &Path) -> AppRe
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -440,16 +487,32 @@ fn sh_quote(value: &str) -> String {
 pub fn launch_helper(helper: &Path) -> AppResult<()> {
     #[cfg(target_os = "macos")]
     {
-        Command::new("sh")
+        use std::os::unix::process::CommandExt;
+        std::process::Command::new("/bin/sh")
             .arg(helper)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
             .spawn()
             .map_err(|e| AppError::new("UPDATE_INSTALL_FAILED", e.to_string()))?;
         Ok(())
     }
     #[cfg(windows)]
     {
-        Command::new("cmd")
-            .args(["/C", "start", "", &helper.to_string_lossy()])
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+            ])
+            .arg(helper)
+            .creation_flags(0x08000000)
             .spawn()
             .map_err(|e| AppError::new("UPDATE_INSTALL_FAILED", e.to_string()))?;
         Ok(())
@@ -528,5 +591,74 @@ mod tests {
             Some("abc123")
         );
         assert!(sum_for(sums, "missing.dmg").is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_helper_replaces_app_and_reopens_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("hnd-update-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("source/Test.app")).unwrap();
+        fs::create_dir_all(root.join("Installed Test.app")).unwrap();
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("source/Test.app/version"), "new").unwrap();
+        fs::write(root.join("Installed Test.app/version"), "old").unwrap();
+        let package = root.join("update.app.tar.gz");
+        assert!(
+            std::process::Command::new("tar")
+                .arg("-czf")
+                .arg(&package)
+                .arg("-C")
+                .arg(root.join("source"))
+                .arg("Test.app")
+                .status()
+                .unwrap()
+                .success()
+        );
+        let opener = root.join("bin/open");
+        fs::write(
+            &opener,
+            format!(
+                "#!/bin/sh\necho \"$1\" >> {}\n",
+                sh_quote(&root.join("opened").to_string_lossy())
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+        let app = root.join("Installed Test.app");
+        let run = |package: &Path, dir: &Path| {
+            let mut child = std::process::Command::new("true").spawn().unwrap();
+            let pid = child.id();
+            child.wait().unwrap();
+            let script = mac_script(pid, package, &app, dir);
+            let status = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(script)
+                .env(
+                    "PATH",
+                    format!(
+                        "{}:/usr/bin:/bin:/usr/sbin:/sbin",
+                        root.join("bin").display()
+                    ),
+                )
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        run(&package, &root.join("work"));
+        assert_eq!(fs::read_to_string(app.join("version")).unwrap(), "new");
+
+        fs::write(app.join("version"), "previous").unwrap();
+        run(&root.join("missing.tar.gz"), &root.join("failed"));
+        assert_eq!(fs::read_to_string(app.join("version")).unwrap(), "previous");
+        assert_eq!(
+            fs::read_to_string(root.join("opened"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }
