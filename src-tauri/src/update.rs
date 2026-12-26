@@ -380,7 +380,7 @@ fn assert_writable(dir: &Path) -> AppResult<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn mac_script(pid: u32, package: &Path, target: &Path, dir: &Path) -> String {
     format!(
         r#"#!/bin/sh
@@ -479,7 +479,7 @@ fn write_helper(dir: &Path, package: &Path, _exe: &Path, target: &Path) -> AppRe
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
