@@ -836,6 +836,11 @@ form.setting .button {
   text-shadow: none;
 }
 
+/* Narrow windows have their own offset, which would put a toast over the dock. */
+[data-sonner-toaster] {
+  --mobile-offset-bottom: 84px !important;
+}
+
 .gooey-title,
 .gooey-description {
   font-size: var(--body) !important;
