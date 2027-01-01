@@ -364,6 +364,12 @@ form.setting .button {
     scale 220ms var(--settle);
 }
 
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
 .kinds button:hover {
   background: var(--hover);
 }

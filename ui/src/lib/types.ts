@@ -7,8 +7,10 @@ export interface Snapshot {
   router: { reachable: boolean; provider: string; model?: string | null; version?: string | null; url: string };
   lock?: { lockLeft: number; lockAfter: number; loginTimes?: number } | null;
   capabilities: Record<string, Cap>; localMacs?: string[]; theme: string; language: string; sessionExpired: boolean;
-  notify: { newDevice: boolean; internet: boolean }; newcomers: string[]; watched: string[]; measureQuality: boolean;
+  notify: { newDevice: boolean; internet: boolean }; newcomers: string[]; watched: string[]; measureQuality: boolean; schedules: Record<string, Schedule>;
 }
+/** `days` has Monday in bit 0. Hours are minutes after midnight. */
+export interface Schedule { days: number; from: number; to: number; hold: "idle" | "blocked" | "skip" }
 export interface Device {
   ip: string; mac: string; name: string; hostname: string; portType: string; deviceType?: string;
   ssid?: string | null; online: boolean; blocked: boolean; protected: boolean;

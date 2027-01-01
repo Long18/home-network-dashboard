@@ -19,6 +19,8 @@ export interface AppState {
   /** Opens a device by MAC, or by the key of a device that has none. */
   open: (key: string) => void;
   ask: (confirm: Confirm) => void;
+  /** Opens the blocking hours of a device. */
+  plan: (mac: string) => void;
   install: () => void;
 }
 

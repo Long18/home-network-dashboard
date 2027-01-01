@@ -8,13 +8,14 @@ import { say } from "../lib/note";
 import { NETWORK_ARGS, type Network, type Station } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
 import { Button } from "./Button";
-import { Facts, Signal, Toggle } from "./Controls";
+import { Facts, RowEnd, Signal, Toggle } from "./Controls";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
+import { hours } from "./ScheduleDialog";
 
 /** One device, whichever router it is on. The main router's devices can also be disconnected or blocked. */
 export function DeviceDialog({ id, onClose }: { id: string; onClose: () => void }) {
-  const { copy, snap, devices, refresh, ask } = useApp();
+  const { copy, snap, devices, refresh, ask, plan } = useApp();
   const network = cached<Network>("get_unified_network", NETWORK_ARGS)?.data;
   const client = network?.clients.find((c) => clientKey(c) === id || same(c.mac, id));
   const device = devices.find((d) => same(d.mac, id));
@@ -65,6 +66,8 @@ export function DeviceDialog({ id, onClose }: { id: string; onClose: () => void 
   const rssi = station?.rssi ?? client?.rssi;
   const online = device?.online ?? (client!.online && !client!.stale);
   const act = (what: "kick" | "block" | "unblock") => { onClose(); ask(change(what, [device!], copy, refresh)); };
+  const canBlock = device && capOk(snap, "macFilter") && filter.data?.mode !== "whitelist";
+  const schedule = snap.schedules[mac];
   const guarded = device?.protected && (local ? copy.thisComputer : copy.protectWhy);
 
   return (
@@ -105,10 +108,18 @@ export function DeviceDialog({ id, onClose }: { id: string; onClose: () => void 
             </>
           )}
           {device && <div className="sheet-list"><Toggle name={copy.watch} about={copy.watchWhy} on={watched} onChange={setWatched} /><Toggle name={copy.protect} about={local ? copy.thisComputer : copy.protectWhy} on={local || safe} blocked={local && copy.thisComputer} onChange={setSafe} /></div>}
+          {canBlock && (schedule || !guarded) && (
+            <div className="sheet-list">
+              <button type="button" className="row" onClick={() => { onClose(); plan(mac); }}>
+                <span className="row-name">{copy.schedule}</span>
+                <RowEnd action={copy.change}>{schedule ? hours(schedule, copy) : copy.none}</RowEnd>
+              </button>
+            </div>
+          )}
           {error && <p className="problem" role="alert">{error}</p>}
           <div className="sheet-buttons">
             {device && capOk(snap, "kick") && <Button blocked={guarded || (!device.online && copy.offline)} onClick={() => act("kick")}>{copy.kick}</Button>}
-            {device && capOk(snap, "macFilter") && filter.data?.mode !== "whitelist" && (
+            {canBlock && (
               device.blocked ? <Button onClick={() => act("unblock")}>{copy.unblock}</Button> : <Button danger blocked={guarded} onClick={() => act("block")}>{copy.block}</Button>
             )}
             {mac && <Button strong submit working={saving} blocked={!changed && copy.nothingChanged}>{copy.save}</Button>}

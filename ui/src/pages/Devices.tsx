@@ -3,6 +3,7 @@ import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { Choice, Search, Signal } from "../components/Controls";
 import { Icon } from "../components/Icon";
+import { hours } from "../components/ScheduleDialog";
 import { Title } from "../components/Title";
 import { change } from "../lib/actions";
 import { can, useApp } from "../lib/app";
@@ -14,7 +15,8 @@ type Scope = "online" | "offline" | "all" | "blocked";
 
 /** The main router's devices, grouped by how they connect. Select many to disconnect or block them together. */
 export function Devices() {
-  const { copy, snap, devices, refresh, open, ask } = useApp();
+  const { copy, snap, devices, refresh, open, ask, plan } = useApp();
+  const planned = Object.entries(snap.schedules);
   const [scope, setScope] = useState<Scope>("online");
   const [query, setQuery] = useState("");
   /** `null` while rows open a device, a list while they are being selected. */
@@ -93,6 +95,24 @@ export function Devices() {
           </ul>
         </Card>
       ))}
+      {planned.length > 0 && (
+        <Card title={copy.schedule} note={String(planned.length)} order={groups.length} className="list">
+          <ul>
+            {planned.map(([mac, s]) => {
+              const d = devices.find((x) => same(x.mac, mac));
+              return (
+                <li key={mac}>
+                  <button type="button" className="row" onClick={() => plan(mac)}>
+                    <span className="dot" data-status={s.hold === "blocked" ? "problem" : undefined} />
+                    <span className="row-name">{d ? nameOf(d) : mac}</span>
+                    <span className="row-end">{hours(s, copy)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
       {!shown.length && <p className="none">{scope === "blocked" && !query ? copy.noBlocked : copy.noDevices}</p>}
     </div>
   );

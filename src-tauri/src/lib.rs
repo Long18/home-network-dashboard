@@ -12,6 +12,7 @@ mod openwrt;
 mod parse;
 mod quality;
 mod scan;
+mod schedule;
 mod store;
 mod update;
 mod vault;
@@ -61,6 +62,7 @@ pub struct AppState {
     pub(crate) restore_tried: std::sync::atomic::AtomicBool,
     pub(crate) multi: Mutex<multi::MultiState>,
     pub(crate) watch: Mutex<watch::Watch>,
+    pub(crate) schedule_retry: Mutex<schedule::Retry>,
     pub(crate) quality: Mutex<quality::QualityStore>,
     pub(crate) app: tauri::AppHandle,
     credentials: std::sync::Mutex<Option<(String, String)>>,
@@ -165,6 +167,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
                 inner.store.newcomers.iter().cloned().collect(),
                 inner.store.watched.iter().cloned().collect(),
                 inner.store.measure_quality,
+                inner.store.schedules.clone(),
             ),
             inner.session_expired,
             protected_with(&inner, &local),
@@ -190,7 +193,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
             }
         }
     };
-    let (theme, language, notify, newcomers, watched, measure_quality) = store;
+    let (theme, language, notify, newcomers, watched, measure_quality, schedules) = store;
     Snapshot {
         authenticated,
         username,
@@ -208,6 +211,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
         newcomers,
         watched,
         measure_quality,
+        schedules,
     }
 }
 
@@ -1734,6 +1738,7 @@ pub fn run() {
                 restore_tried: std::sync::atomic::AtomicBool::new(false),
                 multi: Mutex::new(multi::MultiState::default()),
                 watch: Mutex::new(watch::Watch::default()),
+                schedule_retry: Mutex::new(Default::default()),
                 quality: Mutex::new(quality::QualityStore::load(&dir)),
                 app: app.handle().clone(),
                 credentials: std::sync::Mutex::new(None),
@@ -1754,6 +1759,7 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 }
             });
+            schedule::start(app.handle());
             let show = MenuItem::with_id(app, "show", "Mở", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Thoát", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -1805,6 +1811,7 @@ pub fn run() {
             set_watched,
             set_measure_quality,
             get_quality,
+            schedule::save_schedule,
             get_log,
             detect_router,
             scan_main_routers,

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DeviceDialog } from "./components/DeviceDialog";
 import { ConfirmDialog } from "./components/Dialog";
 import { Dock } from "./components/Dock";
+import { ScheduleDialog } from "./components/ScheduleDialog";
 import { Palette } from "./components/Palette";
 import { AppContext, can, PAGES, type AppState, type Confirm, type Feature, type Page, type Section } from "./lib/app";
 import { cached, clearCache, isFresh, readCached } from "./lib/cache";
@@ -50,6 +51,7 @@ export function App() {
   const [updating, setUpdating] = useState(false);
   const [selected, setSelected] = useState("");
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [planned, setPlanned] = useState("");
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
@@ -176,7 +178,7 @@ export function App() {
     void invoke("install_update").catch((e) => { setUpdating(false); sayProblem(e); });
   };
   const state = useMemo<AppState | null>(
-    () => snap && { copy, snap, devices, samples, traffic, system, section, update, updating, refresh, go, open: setSelected, ask: setConfirm, install },
+    () => snap && { copy, snap, devices, samples, traffic, system, section, update, updating, refresh, go, open: setSelected, ask: setConfirm, plan: setPlanned, install },
     [copy, snap, devices, samples, traffic, system, section, update, updating],
   );
   const View = VIEWS[page];
@@ -202,6 +204,7 @@ export function App() {
           <Dock copy={copy} page={page} waiting={waiting} onPick={go} onSearch={() => setSearching(true)} />
           {searching && <Palette onClose={() => setSearching(false)} />}
           {selected && <DeviceDialog key={selected} id={selected} onClose={() => setSelected("")} />}
+          {planned && <ScheduleDialog mac={planned} onClose={() => setPlanned("")} />}
           {confirm && <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} onDone={() => { setConfirm(null); say(copy.done); }} />}
         </AppContext.Provider>
       )}

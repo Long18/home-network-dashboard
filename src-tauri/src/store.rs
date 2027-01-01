@@ -46,6 +46,9 @@ pub struct LocalStore {
     /// The owner wants to hear when one of these drops.
     #[serde(default)]
     pub watched: BTreeSet<String>,
+    /// Hours a device is blocked, by MAC.
+    #[serde(default)]
+    pub schedules: std::collections::BTreeMap<String, crate::schedule::Schedule>,
     /// Ping the router and the internet once a minute.
     #[serde(default = "yes")]
     pub measure_quality: bool,
@@ -66,6 +69,7 @@ impl Default for LocalStore {
             known_router: String::new(),
             newcomers: BTreeSet::new(),
             watched: BTreeSet::new(),
+            schedules: Default::default(),
             measure_quality: true,
         }
     }

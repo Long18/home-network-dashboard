@@ -380,6 +380,7 @@ pub struct Snapshot {
     pub newcomers: Vec<String>,
     pub watched: Vec<String>,
     pub measure_quality: bool,
+    pub schedules: std::collections::BTreeMap<String, crate::schedule::Schedule>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

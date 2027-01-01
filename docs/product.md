@@ -7,7 +7,7 @@ Capability is detected at runtime, not assumed from the model name.
 ## Session
 
 - Talk to the router over the LAN only
-- Outside the LAN the app reaches GitHub for updates, and pings 1.1.1.1 and the provider's first router once a minute unless that is turned off in Settings
+- Outside the LAN the app reaches GitHub for updates and a connectivity check page when the owner runs the network check, and pings 1.1.1.1 and the provider's first router once a minute unless that is turned off in Settings
 - Log in with the owner's router account
 - Keep the session cookie or ubus token in memory
 - After a successful login, keep the modem username and password in the OS keychain so the next launch can sign in once. Logout clears that entry. Never write the password to settings, logs, docs, or Git
@@ -37,6 +37,8 @@ Every mutation needs confirmation, then a read-back of router state.
 - Protect the administering machine from kick or block. Protection uses local interface MACs plus a local list, not a hardcoded address in source
 - Huawei QoS: classify by IP and remark DSCP when exposed. DSCP does not guarantee higher throughput
 - Only delete QoS rules this app created in the current session, unless the owner explicitly manages a named rule
+
+- Blocking hours: saving them is the confirmation. The app blocks and unblocks at those times while it runs, keeps the read-back, and only lifts a block it made itself. Protected devices are refused. After a failure it waits five minutes
 
 ## Adapters
 
