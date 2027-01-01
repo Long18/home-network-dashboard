@@ -57,6 +57,17 @@ export function Login({ copy, snap, error, setError, onDone }: Props) {
     }).catch(() => undefined);
   }, []);
 
+  // The app may sign in again by itself after another sign-in took the session.
+  const idle = useRef(true);
+  idle.current = !busy && !scanning;
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!idle.current || document.hidden) return;
+      void invoke<Snapshot>("get_snapshot").then((next) => { if (next.authenticated) void onDone(); }).catch(() => undefined);
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, []);
+
   async function attempt(what: string, run: () => Promise<unknown>) {
     setBusy(what);
     setError("");

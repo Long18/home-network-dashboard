@@ -65,7 +65,7 @@ impl Capabilities {
         Self {
             devices: Cap::Available,
             mac_filter: Cap::Available,
-            kick: Cap::Unknown,
+            kick: Cap::Unsupported,
             qos_dscp: Cap::Available,
             qos_sqm: Cap::Unsupported,
             wan_traffic: Cap::Available,
@@ -171,6 +171,17 @@ pub struct QosRule {
     pub source_ip: String,
     pub source_mask: String,
     pub dscp: String,
+}
+
+/// What this app wrote to the modem's QoS. Rules there have no name, so without this a rule could
+/// not be taken back after a restart.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnQos {
+    /// Rule ids by device.
+    pub rules: std::collections::BTreeMap<String, Vec<String>>,
+    /// The app switched QoS on, so it also switches it off after its last rule.
+    pub turned_on: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

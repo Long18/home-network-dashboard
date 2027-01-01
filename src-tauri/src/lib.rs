@@ -60,6 +60,7 @@ pub struct AppState {
     pub(crate) collecting: std::sync::atomic::AtomicBool,
     pub(crate) alerts: Mutex<Vec<AlertItem>>,
     pub(crate) restore_tried: std::sync::atomic::AtomicBool,
+    last_login: std::sync::atomic::AtomicU64,
     pub(crate) multi: Mutex<multi::MultiState>,
     pub(crate) watch: Mutex<watch::Watch>,
     pub(crate) schedule_retry: Mutex<schedule::Retry>,
@@ -77,6 +78,9 @@ fn remember_login(
     if let Ok(mut c) = state.credentials.lock() {
         *c = Some((username.into(), password.into()));
     }
+    state
+        .last_login
+        .store(history::now_secs(), std::sync::atomic::Ordering::SeqCst);
     let result = if remember {
         vault::save(username, password)
     } else {
@@ -422,6 +426,7 @@ async fn select_main_router(state: State<'_, AppState>, url: String) -> Result<S
         inner.lock = None;
     }
     // A different router must not receive the previously saved password automatically.
+    forget_login(&state);
     state
         .restore_tried
         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -506,7 +511,9 @@ async fn login(
             }
         }
         Kind::Huawei => {
+            let own_qos = state.inner.lock().await.store.own_qos.clone();
             let mut hw = lock_huawei(&state).await?;
+            hw.own_qos = own_qos;
             let result = hw.login(&username, &password).await;
             let caps = hw.capabilities.clone();
             let lock = hw.login_lock.clone();
@@ -566,6 +573,7 @@ async fn login(
 
 #[tauri::command]
 async fn logout(state: State<'_, AppState>) -> Result<Snapshot, String> {
+    forget_login(&state);
     let backend = {
         let inner = state.inner.lock().await;
         match &inner.backend {
@@ -584,6 +592,12 @@ async fn logout(state: State<'_, AppState>) -> Result<Snapshot, String> {
         return finish_logout(&state, true).await;
     }
     finish_logout(&state, false).await
+}
+
+fn forget_login(state: &AppState) {
+    if let Ok(mut c) = state.credentials.lock() {
+        *c = None;
+    }
 }
 
 async fn finish_logout(state: &AppState, keep_backend: bool) -> Result<Snapshot, String> {
@@ -606,9 +620,6 @@ async fn finish_logout(state: &AppState, keep_backend: bool) -> Result<Snapshot,
         }
         inner.store.push_log("logout", "session", true, "");
         persist(&inner);
-    }
-    if let Ok(mut c) = state.credentials.lock() {
-        *c = None;
     }
     vault::clear();
     Ok(snapshot(state).await)
@@ -818,8 +829,44 @@ async fn lock_openwrt(
     Ok(arc.lock_owned().await)
 }
 
+/// Alerts have to survive a lost session while the window is closed. Five minutes leave room for the
+/// owner to use the modem's own page, which takes the same single session.
+const SIGN_IN_AGAIN_SECS: u64 = 300;
+
+async fn sign_in_again(state: State<'_, AppState>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let Ok(mut hw) = lock_huawei(&state).await else {
+        return;
+    };
+    note_huawei_expiry(&state, &mut hw).await;
+    let login = state.credentials.lock().ok().and_then(|c| c.clone());
+    let Some((username, password)) = login else {
+        return;
+    };
+    let waited = history::now_secs().saturating_sub(state.last_login.load(SeqCst));
+    if hw.session.is_some() || waited < SIGN_IN_AGAIN_SECS {
+        return;
+    }
+    state.last_login.store(history::now_secs(), SeqCst);
+    let result = hw.login(&username, &password).await;
+    drop(hw);
+    match result {
+        Ok(()) => {
+            state.restore_tried.store(false, SeqCst);
+            state.inner.lock().await.session_expired = false;
+        }
+        // A changed password would otherwise lock the modem after three tries.
+        Err(e) if e.code != "ROUTER_UNREACHABLE" => {
+            if let Ok(mut c) = state.credentials.lock() {
+                *c = None;
+            }
+        }
+        Err(_) => {}
+    }
+}
+
 async fn note_huawei_expiry(state: &State<'_, AppState>, hw: &mut HuaweiState) {
-    if !hw.take_expired() {
+    if !hw.take_expired().await {
         return;
     }
     hw.session = None;
@@ -908,6 +955,12 @@ async fn set_qos(
             let mut hw = lock_huawei(&state).await?;
             let result = hw.set_qos(&mac, dscp, enabled).await.map_err(map_err);
             note_huawei_expiry(&state, &mut hw).await;
+            let own_qos = hw.own_qos.clone();
+            drop(hw);
+            // Also after a failure: part of it may be on the modem already.
+            let mut inner = state.inner.lock().await;
+            inner.store.own_qos = own_qos;
+            persist(&inner);
             result
         }
         Kind::Other => Err(map_err(AppError::new(
@@ -1504,6 +1557,13 @@ async fn restore_session(state: State<'_, AppState>) -> Result<Snapshot, String>
     if snapshot(&state).await.authenticated {
         return Ok(snapshot(&state).await);
     }
+    // Somebody else took the session right after we did. Taking it back at once would go on forever,
+    // so the owner decides.
+    let since = history::now_secs()
+        .saturating_sub(state.last_login.load(std::sync::atomic::Ordering::SeqCst));
+    if since < 60 {
+        return Ok(snapshot(&state).await);
+    }
     if state
         .restore_tried
         .swap(true, std::sync::atomic::Ordering::SeqCst)
@@ -1752,6 +1812,7 @@ pub fn run() {
                 collecting: std::sync::atomic::AtomicBool::new(false),
                 alerts: Mutex::new(Vec::new()),
                 restore_tried: std::sync::atomic::AtomicBool::new(false),
+                last_login: std::sync::atomic::AtomicU64::new(0),
                 multi: Mutex::new(multi::MultiState::default()),
                 watch: Mutex::new(watch::Watch::default()),
                 schedule_retry: Mutex::new(Default::default()),
@@ -1765,6 +1826,7 @@ pub fn run() {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(20)).await;
                     collect::collect_once(&state).await;
+                    sign_in_again(handle.state()).await;
                 }
             });
             let handle = app.handle().clone();

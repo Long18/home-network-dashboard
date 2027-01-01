@@ -4,7 +4,6 @@ use crate::models::*;
 use crate::parse::*;
 use base64::Engine;
 use reqwest::Method;
-use std::collections::HashMap;
 use tokio::time::{Duration, sleep};
 
 const LANG_COOKIE: &str = "Cookie=body:Language:english:id=-1";
@@ -19,7 +18,7 @@ pub struct HuaweiState {
     pub url: String,
     pub session: Option<HuaweiSession>,
     pub traffic: Option<TrafficMem>,
-    pub managed_qos: HashMap<String, Vec<String>>,
+    pub own_qos: OwnQos,
     pub capabilities: Capabilities,
     pub login_lock: Option<LoginLock>,
     expired: std::sync::atomic::AtomicBool,
@@ -42,7 +41,7 @@ impl HuaweiState {
             url,
             session: None,
             traffic: None,
-            managed_qos: HashMap::new(),
+            own_qos: OwnQos::default(),
             capabilities: Capabilities::huawei_base(),
             login_lock: None,
             expired: std::sync::atomic::AtomicBool::new(false),
@@ -50,9 +49,15 @@ impl HuaweiState {
         })
     }
 
-    pub fn take_expired(&self) -> bool {
-        self.expired
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    /// Some pages answer 403 to everybody, so a doubt is settled by asking for one that does not.
+    pub async fn take_expired(&self) -> bool {
+        let doubt = self
+            .expired
+            .swap(false, std::sync::atomic::Ordering::SeqCst);
+        match &self.session {
+            Some(session) if doubt => !self.session_alive(&session.cookie).await,
+            _ => false,
+        }
     }
 
     fn note_names(&self, body: &str) {
@@ -64,8 +69,10 @@ impl HuaweiState {
         }
     }
 
-    fn note_body(&self, body: &str) {
-        if self.session.is_some() && (body.contains("txt_Password") || body.contains("login.cgi")) {
+    /// The modem keeps one session. When another sign-in takes it, every page answers 403. This only
+    /// raises the doubt.
+    fn note_answer(&self, res: &crate::lan::LanResponse) {
+        if self.session.is_some() && session_lost(res.status, &res.body) {
             self.expired
                 .store(true, std::sync::atomic::Ordering::SeqCst);
         }
@@ -102,7 +109,7 @@ impl HuaweiState {
             .client
             .get(&join_url(&self.url, path), Some(self.cookie()?))
             .await?;
-        self.note_body(&res.body);
+        self.note_answer(&res);
         Ok(res)
     }
 
@@ -259,7 +266,6 @@ impl HuaweiState {
         }
         self.session = None;
         self.traffic = None;
-        self.managed_qos.clear();
         self.capabilities = Capabilities::huawei_base();
         self.login_lock = None;
     }
@@ -291,13 +297,13 @@ impl HuaweiState {
                 )
                 .await?;
         }
+        self.note_answer(&res);
         if res.status != 200 {
             return Err(AppError::new(
                 "DEVICE_LIST_FAILED",
                 "Không đọc được danh sách thiết bị.",
             ));
         }
-        self.note_body(&res.body);
         let mut devices = parse_devices(&res.body);
         if let Ok(names) = self.names.lock() {
             for d in &mut devices {
@@ -467,8 +473,25 @@ impl HuaweiState {
             )
             .await?;
         }
-        let verify = parse_mac_filter(&self.get("/html/bbsp/macfilter/macfilter.asp").await?.body);
+        let latest = self.get("/html/bbsp/macfilter/macfilter.asp").await?.body;
+        let verify = parse_mac_filter(&latest);
         let blocked = verify.entries.iter().any(|e| e.mac == mac);
+        // Nothing left to block, so the filter goes back to off.
+        if !block
+            && verify.enabled
+            && verify.entries.is_empty()
+            && let Some(token) = page_token(&latest)
+        {
+            self.post_form(
+                "/html/bbsp/macfilter/set.cgi?x=InternetGatewayDevice.X_HW_Security&RequestFile=html/bbsp/macfilter/macfilter.asp",
+                vec![
+                    ("x.MacFilterRight".into(), "0".into()),
+                    ("x.MacFilterPolicy".into(), "0".into()),
+                    ("x.X_HW_Token".into(), token),
+                ],
+            )
+            .await?;
+        }
         if blocked != block {
             return Err(AppError::new(
                 "READ_AFTER_WRITE_MISMATCH",
@@ -478,89 +501,14 @@ impl HuaweiState {
         Ok(blocked)
     }
 
-    pub async fn kick(&mut self, mac: &str, protected: &[String]) -> AppResult<()> {
-        let mac = norm_mac(mac);
-        if protected.iter().any(|m| m == &mac) {
-            return Err(AppError::new(
-                "DEVICE_PROTECTED",
-                "Thiết bị ưu tiên không bị kick.",
-            ));
-        }
-        let devices = self.devices().await?;
-        let dev = devices
-            .iter()
-            .find(|d| d.mac == mac)
-            .ok_or_else(|| AppError::new("DEVICE_NOT_FOUND", "Không thấy thiết bị."))?;
-        if crate::lan::is_host_identity(&dev.mac, &dev.ip) {
-            return Err(AppError::new(
-                "DEVICE_PROTECTED",
-                "Thiết bị ưu tiên không bị kick.",
-            ));
-        }
-        let pages = [
-            "/html/bbsp/userdevinfo/userdevinfolan.asp",
-            "/html/bbsp/userdevinfo/userdevinfosmart.asp?type=wifidev",
-            "/html/bbsp/userdevinfo/userdevinfo.asp",
-        ];
-        let mut token = None;
-        let mut request_file = None;
-        for path in pages {
-            if let Ok(page) = self.get(path).await
-                && page.status == 200
-                && page_token(&page.body).is_some()
-                && page.body.contains("InternetGatewayDevice.")
-            {
-                token = page_token(&page.body);
-                request_file = Some(
-                    path.split('?')
-                        .next()
-                        .unwrap()
-                        .trim_start_matches('/')
-                        .to_string(),
-                );
-                break;
-            }
-        }
-        let (Some(token), Some(request_file)) = (token, request_file) else {
-            self.capabilities.kick = Cap::Unsupported;
-            return Err(AppError::new(
-                "KICK_UNSUPPORTED",
-                "Firmware không lộ thao tác ngắt tạm thời. Dùng chặn MAC nếu cần cấm thiết bị.",
-            ));
-        };
-        if !dev.domain.starts_with("InternetGatewayDevice.") {
-            self.capabilities.kick = Cap::Unsupported;
-            return Err(AppError::new(
-                "KICK_UNSUPPORTED",
-                "Không đọc được Domain thiết bị để ngắt tạm thời.",
-            ));
-        }
-        let before = self.mac_filter().await.ok();
-        self.post_form(
-            &format!("/del.cgi?x=InternetGatewayDevice.LANDevice.1.X_HW_UserDev&RequestFile={request_file}"),
-            vec![(dev.domain.clone(), String::new()), ("x.X_HW_Token".into(), token)],
-        )
-        .await?;
-        sleep(Duration::from_millis(500)).await;
-        if let (Some(before), Ok(after)) = (before, self.mac_filter().await) {
-            let became = after.entries.iter().any(|e| e.mac == mac)
-                && !before.entries.iter().any(|e| e.mac == mac);
-            if became {
-                return Err(AppError::new(
-                    "KICK_BECAME_BLOCK",
-                    "Thao tác đã ghi vào MAC filter; không coi là kick tạm thời.",
-                ));
-            }
-        }
-        let still = self.devices().await?.into_iter().find(|d| d.mac == mac);
-        if still.as_ref().map(|d| d.online).unwrap_or(false) {
-            return Err(AppError::new(
-                "KICK_UNVERIFIED",
-                "Modem nhận lệnh nhưng thiết bị vẫn online. Không chuyển sang chặn MAC.",
-            ));
-        }
-        self.capabilities.kick = Cap::Available;
-        Ok(())
+    /// The page has a delete command for a device, and it answers, but it only drops the row from the
+    /// list. Measured on HG8041X6-12: not one ping lost, still on Wi-Fi. So this does not pretend.
+    pub async fn kick(&mut self, _mac: &str, _protected: &[String]) -> AppResult<()> {
+        self.capabilities.kick = Cap::Unsupported;
+        Err(AppError::new(
+            "KICK_UNSUPPORTED",
+            "Firmware không lộ thao tác ngắt tạm thời. Dùng chặn MAC nếu cần cấm thiết bị.",
+        ))
     }
 
     pub async fn qos(&self) -> AppResult<QosState> {
@@ -572,8 +520,29 @@ impl HuaweiState {
             ));
         }
         let mut qos = parse_qos(&res.body);
-        qos.managed_macs = self.managed_qos.keys().cloned().collect();
+        qos.managed_macs = self
+            .own_qos
+            .rules
+            .iter()
+            .filter(|(_, ids)| still_ours(&qos.rules, ids).next().is_some())
+            .map(|(mac, _)| mac.clone())
+            .collect();
         Ok(qos)
+    }
+
+    async fn switch_qos(&self, on: bool) -> AppResult<()> {
+        let page = self.get("/html/bbsp/qossmart/qossmart.asp").await?;
+        let token = page_token(&page.body)
+            .ok_or_else(|| AppError::new("QOS_TOKEN_UNAVAILABLE", "Thiếu token QoS."))?;
+        self.post_form(
+            "/html/bbsp/qossmart/set.cgi?x=InternetGatewayDevice.QueueManagement&RequestFile=html/bbsp/qossmart/qossmart.asp",
+            vec![
+                ("x.X_HW_ClassificationEnable".into(), if on { "1" } else { "0" }.into()),
+                ("x.X_HW_Token".into(), token),
+            ],
+        )
+        .await?;
+        Ok(())
     }
 
     pub async fn set_qos(&mut self, mac: &str, dscp: u8, enabled: bool) -> AppResult<QosState> {
@@ -592,7 +561,7 @@ impl HuaweiState {
             ));
         }
         if !enabled {
-            let ids = self.managed_qos.get(&mac).cloned().unwrap_or_default();
+            let ids = self.own_qos.rules.get(&mac).cloned().unwrap_or_default();
             if ids.is_empty() {
                 return Err(AppError::new(
                     "QOS_RULE_NOT_MANAGED",
@@ -603,7 +572,10 @@ impl HuaweiState {
                 let page = self.get("/html/bbsp/qossmart/qossmart.asp").await?;
                 let token = page_token(&page.body)
                     .ok_or_else(|| AppError::new("QOS_TOKEN_UNAVAILABLE", "Thiếu token QoS."))?;
-                if parse_qos(&page.body).rules.iter().any(|r| &r.domain == id) {
+                if still_ours(&parse_qos(&page.body).rules, std::slice::from_ref(id))
+                    .next()
+                    .is_some()
+                {
                     self.post_form(
                         "/html/bbsp/qossmart/del.cgi?x=InternetGatewayDevice.QueueManagement.X_HW_Classification&RequestFile=html/bbsp/qossmart/qossmart.asp",
                         vec![(id.clone(), String::new()), ("x.X_HW_Token".into(), token)],
@@ -612,16 +584,19 @@ impl HuaweiState {
                 }
             }
             let check = parse_qos(&self.get("/html/bbsp/qossmart/qossmart.asp").await?.body);
-            if ids
-                .iter()
-                .any(|id| check.rules.iter().any(|r| &r.domain == id))
-            {
+            if still_ours(&check.rules, &ids).next().is_some() {
                 return Err(AppError::new(
                     "QOS_DELETE_UNVERIFIED",
                     "Không xác nhận được việc xoá rule QoS.",
                 ));
             }
-            self.managed_qos.remove(&mac);
+            self.own_qos.rules.remove(&mac);
+            if check.rules.is_empty() && check.enabled && self.own_qos.turned_on {
+                self.switch_qos(false).await?;
+            }
+            if check.rules.is_empty() {
+                self.own_qos = OwnQos::default();
+            }
             return self.qos().await;
         }
         let mut page = self.get("/html/bbsp/qossmart/qossmart.asp").await?;
@@ -632,14 +607,14 @@ impl HuaweiState {
                 "Firmware không phân loại theo IP.",
             ));
         }
-        if !qos.enabled && !qos.rules.is_empty() {
+        let ours: Vec<String> = self.own_qos.rules.values().flatten().cloned().collect();
+        if !qos.enabled && still_ours(&qos.rules, &ours).count() < qos.rules.len() {
             return Err(AppError::new(
                 "QOS_DISABLED_WITH_EXISTING_RULES",
                 "QoS đang tắt nhưng đã có rule khác. Không tự kích hoạt các rule ngoài dashboard.",
             ));
         }
         let mut before: Vec<String> = qos.rules.iter().map(|r| r.domain.clone()).collect();
-        let mut created = Vec::new();
         for direction in ["up", "down"] {
             let exists = qos.rules.iter().any(|r| qos_dir(r, &dev.ip, direction));
             if exists {
@@ -650,7 +625,7 @@ impl HuaweiState {
                 .ok_or_else(|| AppError::new("QOS_TOKEN_UNAVAILABLE", "Thiếu token QoS."))?;
             self.post_form(
                 "/html/bbsp/qossmart/add.cgi?x=InternetGatewayDevice.QueueManagement.X_HW_Classification&RequestFile=html/bbsp/qossmart/qossmart.asp",
-                qos_form(&dev.ip, dscp, direction, &token),
+                qos_form(&dev.ip, dscp, direction, &token, &page.body),
             )
             .await?;
             sleep(Duration::from_millis(200)).await;
@@ -666,20 +641,17 @@ impl HuaweiState {
                     "Không xác nhận được rule QoS mới.",
                 ));
             };
-            created.push(added.domain.clone());
+            // At once, so a later failure still leaves a rule that can be taken back.
+            self.own_qos
+                .rules
+                .entry(mac.clone())
+                .or_default()
+                .push(added.domain.clone());
             before.push(added.domain.clone());
         }
         if !qos.enabled {
-            let latest = self.get("/html/bbsp/qossmart/qossmart.asp").await?;
-            let token = page_token(&latest.body).unwrap();
-            self.post_form(
-                "/html/bbsp/qossmart/set.cgi?x=InternetGatewayDevice.QueueManagement&RequestFile=html/bbsp/qossmart/qossmart.asp",
-                vec![
-                    ("x.X_HW_ClassificationEnable".into(), "1".into()),
-                    ("x.X_HW_Token".into(), token),
-                ],
-            )
-            .await?;
+            self.switch_qos(true).await?;
+            self.own_qos.turned_on = true;
             qos = parse_qos(&self.get("/html/bbsp/qossmart/qossmart.asp").await?.body);
             if !qos.enabled {
                 return Err(AppError::new(
@@ -688,8 +660,6 @@ impl HuaweiState {
                 ));
             }
         }
-        let managed = self.managed_qos.entry(mac).or_default();
-        managed.extend(created);
         self.qos().await
     }
 
@@ -1205,9 +1175,23 @@ fn qos_dir(rule: &QosRule, ip: &str, direction: &str) -> bool {
     }
 }
 
-fn qos_form(ip: &str, dscp: u8, direction: &str, token: &str) -> Vec<(String, String)> {
+/// An id can be given to somebody else's rule later, so it also has to look like one of ours.
+fn still_ours<'a>(rules: &'a [QosRule], ids: &'a [String]) -> impl Iterator<Item = &'a QosRule> {
+    rules.iter().filter(|r| {
+        let one_device = [&r.source_mask, &r.dest_mask]
+            .iter()
+            .any(|m| *m == "255.255.255.255");
+        ids.contains(&r.domain) && one_device && matches!(r.dscp.as_str(), "34" | "46")
+    })
+}
+
+/// Follows the page's own submit code. A field it would not send makes the modem end the session.
+fn qos_form(ip: &str, dscp: u8, direction: &str, token: &str, page: &str) -> Vec<(String, String)> {
     let up = direction == "up";
-    vec![
+    let flag = |name: &str| {
+        regex::Regex::new(&format!(r"var {name}\s*=\s*'?1'?\s*;")).is_ok_and(|re| re.is_match(page))
+    };
+    let mut form: Vec<(String, String)> = vec![
         ("x.ClassInterface".into(), "".into()),
         ("x.DomainName".into(), "".into()),
         ("x.DestIP".into(), if up { "".into() } else { ip.into() }),
@@ -1235,11 +1219,21 @@ fn qos_form(ip: &str, dscp: u8, direction: &str, token: &str) -> Vec<(String, St
         ("x.SourcePortRangeMax".into(), "-1".into()),
         ("x.DSCPMark".into(), dscp.to_string()),
         ("x.VLANIDCheck".into(), "-1".into()),
-        ("x.TRAFFIC".into(), "-1".into()),
-        ("x.PRIMARK".into(), "-1".into()),
-        ("x.TRAFFICMARK".into(), "-1".into()),
-        ("x.X_HW_Token".into(), token.into()),
-    ]
+    ];
+    let marks: &[&str] = if flag("DisplayControl") {
+        &["x.TRAFFIC", "x.PRIMARK", "x.TRAFFICMARK"]
+    } else if flag("QosSmartPriFlag") {
+        &["x.PRIMARK"]
+    } else {
+        &[]
+    };
+    form.extend(marks.iter().map(|m| (m.to_string(), "-1".to_string())));
+    form.push(("x.X_HW_Token".into(), token.into()));
+    form
+}
+
+fn session_lost(status: u16, body: &str) -> bool {
+    status == 403 || body.contains("txt_Password") || body.contains("login.cgi")
 }
 
 fn page_is_session(body: &str, status: u16) -> bool {
@@ -1255,6 +1249,56 @@ fn page_is_session(body: &str, status: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::page_is_session;
+
+    #[test]
+    fn sends_only_the_qos_fields_this_firmware_knows() {
+        let names = |page: &str| -> Vec<String> {
+            super::qos_form("192.0.2.9", 46, "up", "t", page)
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect()
+        };
+        let plain = names("var DisplayControl = 0; var QosSmartPriFlag ='0';");
+        assert!(
+            !plain
+                .iter()
+                .any(|k| k.contains("TRAFFIC") || k.contains("PRIMARK"))
+        );
+        assert_eq!(plain.last().unwrap(), "x.X_HW_Token");
+        assert!(names("var DisplayControl = 1;").contains(&"x.TRAFFICMARK".to_string()));
+        assert!(names("var QosSmartPriFlag ='1';").contains(&"x.PRIMARK".to_string()));
+    }
+
+    #[test]
+    fn a_403_raises_the_doubt_that_the_session_is_gone() {
+        assert!(super::session_lost(403, "<title>Waiting...</title>"));
+        assert!(super::session_lost(200, "<input id='txt_Password'>"));
+        assert!(!super::session_lost(200, "new USERDevice()"));
+        assert!(!super::session_lost(404, ""));
+    }
+
+    #[test]
+    fn a_qos_rule_is_ours_only_while_it_still_looks_like_it() {
+        let rule = |domain: &str, mask: &str| crate::models::QosRule {
+            domain: domain.into(),
+            name: String::new(),
+            dest_ip: String::new(),
+            dest_mask: String::new(),
+            source_ip: "192.0.2.9".into(),
+            source_mask: mask.into(),
+            dscp: "46".into(),
+        };
+        let rules = [
+            rule("Q.1", "255.255.255.255"),
+            rule("Q.2", "255.255.255.0"),
+            rule("Q.3", "255.255.255.255"),
+        ];
+        let ids = ["Q.1".to_string(), "Q.2".to_string()];
+        let found: Vec<_> = super::still_ours(&rules, &ids)
+            .map(|r| r.domain.as_str())
+            .collect();
+        assert_eq!(found, ["Q.1"]);
+    }
 
     #[test]
     fn session_page_rejects_login_wall() {

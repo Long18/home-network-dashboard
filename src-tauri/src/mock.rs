@@ -142,7 +142,6 @@ impl MockState {
             c
         } else {
             let mut c = Capabilities::huawei_base();
-            c.kick = Cap::Available;
             c.destinations = Cap::Unsupported;
             c.wireless = Cap::Available;
             c.dhcp = Cap::Available;
