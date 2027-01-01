@@ -1,26 +1,13 @@
-import { useSyncExternalStore } from "react";
+import { gooeyToast } from "goey-toast";
+import { errText } from "./format";
+import { t } from "./i18n";
 
-interface Note { text: string; bad: boolean }
-
-let note: Note | null = null;
-let timer = 0;
-const listeners = new Set<() => void>();
-
-function set(next: Note | null) {
-  note = next;
-  listeners.forEach((fn) => fn());
+/** What just happened, in a toast above the dock. */
+export function say(title: string) {
+  gooeyToast.success(title, { duration: 2200 });
 }
 
-/** A short line above the dock about what just happened. Problems stay longer so they can be read. */
-export function say(text: string, bad = false) {
-  window.clearTimeout(timer);
-  set({ text, bad });
-  timer = window.setTimeout(() => set(null), bad ? 7000 : 2200);
-}
-
-export function useNote() {
-  return useSyncExternalStore((fn) => {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  }, () => note);
+/** The toast opens up to show the reason, and stays long enough to read it. */
+export function sayProblem(e: unknown, title = t(document.documentElement.lang === "en" ? "en" : "vi").failed) {
+  gooeyToast.error(title, { description: errText(e), duration: 7000 });
 }

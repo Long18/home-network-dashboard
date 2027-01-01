@@ -782,8 +782,30 @@ form.setting .button {
   display: none;
 }
 
-.note[data-bad="true"] {
-  background: var(--danger);
+/* Toasts keep goey-toast's shape and movement, and take the colours and letters of the style */
+.gooey-wrapper {
+  --gooey-fill: var(--sheet);
+  --gooey-border: var(--rule);
+  --gooey-title-text: var(--text);
+  --gooey-title-success: var(--accent-text);
+  --gooey-title-error: var(--danger);
+  --gooey-description: var(--soft);
+  font-family: var(--font) !important;
+  text-shadow: none;
+}
+
+.gooey-title,
+.gooey-description {
+  font-size: var(--body) !important;
+}
+
+.gooey-description {
+  overflow-wrap: anywhere;
+}
+
+[data-style="tui"] .gooey-wrapper {
+  --gooey-fill: var(--base);
+  --gooey-border: var(--edge);
 }
 
 @media (max-width: 720px) {

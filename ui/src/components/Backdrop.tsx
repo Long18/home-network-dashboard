@@ -12,7 +12,7 @@ export function Backdrop({ lines }: { lines: string[] }) {
     if (!canvas.current) return;
     const still = !motion || matchMedia("(prefers-reduced-motion: reduce)").matches;
     const keepOut = () =>
-      [...document.querySelectorAll(".hero, .cards .card, .dock, .note")].map((element) => {
+      [...document.querySelectorAll(".hero, .cards .card, .dock")].map((element) => {
         const { left, top, right, bottom } = element.getBoundingClientRect();
         return { left: left - 8, top: top - 6, right: right + 8, bottom: bottom + 6 };
       });

@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { ProblemBoundary } from "./components/Problem";
+import "goey-toast/styles.css";
 import "./design/tokens.css";
 import "./design/base.css";
 import "./design/components.css";

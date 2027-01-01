@@ -731,21 +731,6 @@ li + li > .row::before,
   background: currentcolor;
 }
 
-/* What just worked, above the dock */
-.note {
-  position: fixed;
-  bottom: 96px;
-  z-index: 2;
-  max-width: calc(100% - 32px);
-  padding: 8px 16px;
-  border-radius: var(--round);
-  background: var(--text);
-  color: var(--base);
-  font-size: var(--small);
-  text-shadow: none;
-  pointer-events: none;
-}
-
 .backdrop {
   position: fixed;
   inset: 0;

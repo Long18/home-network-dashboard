@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import type { Copy } from "./i18n";
 import { capOk } from "./format";
-import { say } from "./note";
+import { say, sayProblem } from "./note";
 import type { Device, Point, Snapshot, System, Traffic, Update } from "./types";
 
 export const PAGES = ["home", "network", "devices", "traffic", "router", "settings"] as const;
@@ -48,5 +48,5 @@ export function sectionsOf(snap: Snapshot): Section[] {
 
 export async function copyText(text: string, copy: Copy) {
   try { await navigator.clipboard.writeText(text); say(copy.copied); }
-  catch { say(copy.notCopied, true); }
+  catch { sayProblem(copy.notCopied); }
 }

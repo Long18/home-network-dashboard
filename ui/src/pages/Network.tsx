@@ -10,9 +10,9 @@ import { RouterForm } from "../components/RouterForm";
 import { Title } from "../components/Title";
 import { useApp } from "../lib/app";
 import { putCache } from "../lib/cache";
-import { clientKey, errText, fmtMbps, has, kindOf, WEAK } from "../lib/format";
+import { clientKey, fmtMbps, has, kindOf, WEAK } from "../lib/format";
 import { useLook } from "../lib/look";
-import { say } from "../lib/note";
+import { sayProblem } from "../lib/note";
 import { NETWORK_ARGS, type Client, type Network as Data, type RouterConfig, type RouterNode } from "../lib/types";
 import { REFRESH, useLoad } from "../lib/useLoad";
 
@@ -45,7 +45,7 @@ export function Network() {
   const refresh = async () => {
     setReading(true);
     try { putCache("get_unified_network", await invoke<Data>("get_unified_network", { force: true }), NETWORK_ARGS); }
-    catch (e) { say(errText(e), true); }
+    catch (e) { sayProblem(e); }
     finally { setReading(false); }
   };
   const askRemove = (config: RouterConfig) => {

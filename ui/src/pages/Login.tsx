@@ -7,7 +7,7 @@ import { Title } from "../components/Title";
 import { clearCache } from "../lib/cache";
 import { errText } from "../lib/format";
 import type { Copy } from "../lib/i18n";
-import { say } from "../lib/note";
+import { sayProblem } from "../lib/note";
 import type { FoundRouter, Snapshot } from "../lib/types";
 
 interface Props { copy: Copy; snap: Snapshot | null; error: string; setError: (text: string) => void; onDone: () => Promise<void> }
@@ -67,7 +67,7 @@ export function Login({ copy, snap, error, setError, onDone }: Props) {
       await onDone().catch(() => undefined);
       setError(errText(e));
       // Signed in, but the password was not kept. The form is gone by now, so say it above the dock.
-      if (String(e).includes('"KEYCHAIN"')) say(errText(e), true);
+      if (String(e).includes('"KEYCHAIN"')) sayProblem(e);
     } finally {
       setBusy("");
     }

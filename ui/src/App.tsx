@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { GooeyToaster } from "goey-toast";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DeviceDialog } from "./components/DeviceDialog";
@@ -10,7 +11,7 @@ import { cached, clearCache, isFresh, readCached } from "./lib/cache";
 import { errText, toPoints } from "./lib/format";
 import { t } from "./lib/i18n";
 import { MODES, setLook, useLook, type Look } from "./lib/look";
-import { say, useNote } from "./lib/note";
+import { say, sayProblem } from "./lib/note";
 import { NETWORK_ARGS, type Alert, type Device, type History, type Point, type Snapshot, type System, type Traffic, type Update } from "./lib/types";
 import { Devices } from "./pages/Devices";
 import { Home } from "./pages/Home";
@@ -52,7 +53,6 @@ export function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
   const main = useRef<HTMLElement>(null);
-  const note = useNote();
   const look = useLook();
   const copy = t(snap?.language === "en" ? "en" : "vi");
 
@@ -61,7 +61,7 @@ export function App() {
     setSnap(next);
     setLook({ mode: MODES.includes(next.theme as Look["mode"]) ? (next.theme as Look["mode"]) : "auto" });
     document.documentElement.lang = next.language === "en" ? "en" : "vi";
-    if (next.sessionExpired) say(t(next.language === "en" ? "en" : "vi").sessionExpired, true);
+    if (next.sessionExpired) sayProblem(t(next.language === "en" ? "en" : "vi").sessionExpired);
     setDevices(next.authenticated ? await invoke<Device[]>("list_devices") : []);
     if (next.authenticated) setSystem(await invoke<System>("get_system").catch(() => null));
   }
@@ -172,7 +172,7 @@ export function App() {
   }
   const install = () => {
     setUpdating(true);
-    void invoke("install_update").catch((e) => { setUpdating(false); say(errText(e), true); });
+    void invoke("install_update").catch((e) => { setUpdating(false); sayProblem(e); });
   };
   const state = useMemo<AppState | null>(
     () => snap && { copy, snap, devices, samples, traffic, system, section, update, updating, refresh, go, open: setSelected, ask: setConfirm, install },
@@ -204,13 +204,8 @@ export function App() {
           {confirm && <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} onDone={() => { setConfirm(null); say(copy.done); }} />}
         </AppContext.Provider>
       )}
-      <AnimatePresence>
-        {note && (
-          <motion.p className="note" data-bad={note.bad} role={note.bad ? "alert" : "status"} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.2 }}>
-            {note.text}
-          </motion.p>
-        )}
-      </AnimatePresence>
+      {/* Escape belongs to the dialogs, so it does not close toasts. */}
+      <GooeyToaster position="bottom-center" offset={96} elevated={false} sound={false} showTimestamp={false} showProgress={false} closeOnEscape={false} spring={look.motion} preset="smooth" />
     </MotionConfig>
   );
 }

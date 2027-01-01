@@ -7,9 +7,8 @@ import { Choice, Setting, Toggle } from "../components/Controls";
 import { Title } from "../components/Title";
 import { useApp } from "../lib/app";
 import { clearCache } from "../lib/cache";
-import { errText } from "../lib/format";
 import { BLURS, COLOURS, HOME_COLOUR, MODES, setLook, STYLES, useLook, type Look } from "../lib/look";
-import { say } from "../lib/note";
+import { say, sayProblem } from "../lib/note";
 import type { Update } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
 
@@ -28,15 +27,15 @@ export function Settings() {
 
   const store = async (nextUrl: string, theme: string) => {
     try { await invoke("save_settings", { routerUrl: nextUrl, provider: "auto", theme }); await refresh(); }
-    catch (e) { say(errText(e), true); }
+    catch (e) { sayProblem(e); }
   };
   const setMode = (mode: Look["mode"]) => { setLook({ mode }); void store(routerUrl, mode); };
   const setLanguage = async (language: string) => {
-    try { await invoke("set_language", { language }); await refresh(); } catch (e) { say(errText(e), true); }
+    try { await invoke("set_language", { language }); await refresh(); } catch (e) { sayProblem(e); }
   };
   const signOut = async () => {
     clearCache();
-    try { await invoke("logout"); clearCache(); await refresh(); } catch (e) { say(errText(e), true); }
+    try { await invoke("logout"); clearCache(); await refresh(); } catch (e) { sayProblem(e); }
   };
 
   return (
@@ -95,13 +94,13 @@ function SavedPassword() {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let stop = false;
-    invoke<string | null>("saved_username").then((u) => { if (!stop) setSaved(Boolean(u)); }).catch((e) => say(errText(e), true));
+    invoke<string | null>("saved_username").then((u) => { if (!stop) setSaved(Boolean(u)); }).catch((e) => sayProblem(e));
     return () => { stop = true; };
   }, []);
   const change = async (save: boolean) => {
     setBusy(true);
     try { setSaved(await invoke<boolean>("set_saved_password", { save })); }
-    catch (e) { say(errText(e), true); }
+    catch (e) { sayProblem(e); }
     finally { setBusy(false); }
   };
   return <Toggle name={copy.savePassword} about={copy.savedWhy} on={Boolean(saved)} blocked={(busy || saved == null) && copy.loading} onChange={(on) => void change(on)} />;
