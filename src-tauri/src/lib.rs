@@ -1601,6 +1601,20 @@ fn app_version() -> String {
     env!("CARGO_PKG_VERSION").into()
 }
 
+/// Kept so the status bar menu can change language with the window.
+struct TrayItems {
+    show: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+fn tray_words(vi: bool) -> (&'static str, &'static str) {
+    if vi {
+        ("Mở", "Thoát")
+    } else {
+        ("Open", "Quit")
+    }
+}
+
 #[tauri::command]
 async fn set_language(state: State<'_, AppState>, language: String) -> Result<Snapshot, String> {
     let language = if language == "vi" { "vi" } else { "en" };
@@ -1609,6 +1623,11 @@ async fn set_language(state: State<'_, AppState>, language: String) -> Result<Sn
         inner.store.language = language.into();
         inner.store.language_chosen = true;
         persist(&inner);
+    }
+    if let Some(items) = state.app.try_state::<TrayItems>() {
+        let (open_word, quit_word) = tray_words(language == "vi");
+        let _ = items.show.set_text(open_word);
+        let _ = items.quit.set_text(quit_word);
     }
     Ok(snapshot(&state).await)
 }
@@ -1757,20 +1776,13 @@ pub fn run() {
                 }
             });
             schedule::start(app.handle());
-            let show = MenuItem::with_id(
-                app,
-                "show",
-                if vi { "Mở" } else { "Open" },
-                true,
-                None::<&str>,
-            )?;
-            let quit = MenuItem::with_id(
-                app,
-                "quit",
-                if vi { "Thoát" } else { "Quit" },
-                true,
-                None::<&str>,
-            )?;
+            let (open_word, quit_word) = tray_words(vi);
+            let show = MenuItem::with_id(app, "show", open_word, true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", quit_word, true, None::<&str>)?;
+            app.manage(TrayItems {
+                show: show.clone(),
+                quit: quit.clone(),
+            });
             let menu = Menu::with_items(app, &[&show, &quit])?;
             let mut tray = TrayIconBuilder::new();
             // Without a picture macOS shows nothing, and the hidden window has no way back.
