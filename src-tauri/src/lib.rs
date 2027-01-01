@@ -1491,6 +1491,17 @@ fn saved_username() -> Option<String> {
     vault::username()
 }
 
+/// The owner types it once for the guest code. The router is never asked for it.
+#[tauri::command]
+fn wifi_password(ssid: String) -> Result<Option<String>, String> {
+    vault::wifi(&ssid).map_err(map_err)
+}
+
+#[tauri::command]
+fn save_wifi_password(ssid: String, password: Option<String>) -> Result<(), String> {
+    vault::save_wifi(&ssid, password.as_deref()).map_err(map_err)
+}
+
 #[tauri::command]
 async fn restore_session(state: State<'_, AppState>) -> Result<Snapshot, String> {
     if snapshot(&state).await.authenticated {
@@ -1801,6 +1812,8 @@ pub fn run() {
             login,
             restore_session,
             saved_username,
+            wifi_password,
+            save_wifi_password,
             set_saved_password,
             logout,
             list_devices,

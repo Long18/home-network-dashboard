@@ -605,6 +605,15 @@ form.setting .button {
   justify-content: start;
 }
 
+.qr {
+  display: block;
+  width: min(260px, 100%);
+  margin: 0 auto;
+  border-radius: var(--round-inner);
+  background: white;
+  fill: black;
+}
+
 /* Charts */
 .card-body > .choice {
   width: fit-content;

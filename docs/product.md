@@ -13,6 +13,7 @@ Capability is detected at runtime, not assumed from the model name.
 - After a successful login, keep the modem username and password in the OS keychain so the next launch can sign in once. Logout clears that entry. Never write the password to settings, logs, docs, or Git
 - Huawei firmware locks login after a small number of failed attempts (observed: 3). Surface remaining lock time. Post the password once as base64. Do not retry other encodings
 - UI never stores the password
+- A Wi-Fi password typed for a guest QR code is kept in the OS keychain under that network name, and can be forgotten from the same dialog
 - Check GitHub Releases for a newer version. An installed build can download the matching asset, verify SHA256SUMS.txt, replace itself, and relaunch
 
 ## Reads

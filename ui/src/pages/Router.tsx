@@ -4,9 +4,11 @@ import { Card } from "../components/Card";
 import { Choice, Facts, Loaded, OnOff, RowEnd, Search, Signal, Toggle } from "../components/Controls";
 import { Icon } from "../components/Icon";
 import { Title } from "../components/Title";
+import { WifiCode } from "../components/WifiCode";
 import { can, copyText, sectionsOf, useApp, type Section } from "../lib/app";
+import { cached } from "../lib/cache";
 import { capOk, deviceKind, fmtBytes, fmtUptime, fmtWhen, has, linkUp, nameOf, same, withNames } from "../lib/format";
-import type { Device, EthPort, Lease, NetEvent, Optic, Radio, Station, Wan } from "../lib/types";
+import { NETWORK_ARGS, type Device, type EthPort, type Lease, type NetEvent, type Network, type Optic, type Radio, type Station, type Wan } from "../lib/types";
 import { REFRESH, useLoad } from "../lib/useLoad";
 
 const VIEWS: Record<Section, () => React.ReactNode> = { status: Status, wan: Internet, wireless: Wireless, dhcp: Addresses, security: Security, qos: Priority, log: Log };
@@ -71,12 +73,32 @@ function Internet() {
 function Wireless() {
   const { copy, snap, devices, open } = useApp();
   const radios = useLoad<Radio[]>("get_wireless", REFRESH);
+  const [code, setCode] = useState("");
+  // Networks of the other routers, one row per name.
+  const names = new Set(radios.data?.map((r) => r.ssid));
+  const others = (cached<Network>("get_unified_network", NETWORK_ARGS)?.data.nodes ?? []).flatMap((n) =>
+    n.wireless.filter((w) => w.enabled && w.ssid && !names.has(w.ssid) && names.add(w.ssid)).map((w) => ({ ssid: w.ssid, on: true, about: n.name })));
   const stations = useLoad<Station[]>("get_stations", REFRESH);
   return (
     <>
       <Card title={copy.networks} className="list">
-        <Loaded load={radios}>{(rows) => <Facts items={rows.map((r) => [r.ssid || "—", r.enabled ? [r.channel != null && `${copy.channel} ${r.channel}`, r.encryption].filter(Boolean).join(" · ") || copy.active : copy.inactive, r.ssid] as const)} />}</Loaded>
+        <Loaded load={radios}>{(rows) => (
+          <ul>
+            {[...rows.filter((r) => r.ssid).map((r) => ({ ssid: r.ssid, on: r.enabled, about: [r.channel != null && `${copy.channel} ${r.channel}`, r.encryption].filter(Boolean).join(" · ") })), ...others].map((r, i) => (
+              <li key={`${r.ssid}-${i}`}>
+                <button type="button" className="row" onClick={() => setCode(r.ssid)}>
+                  <span className="dot" data-status={r.on ? "ok" : undefined} />
+                  <span className="row-name">{r.ssid}</span>
+                  <code>{r.about}</code>
+                  <RowEnd action={copy.qr}>{r.on ? copy.active : copy.inactive}</RowEnd>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}</Loaded>
+        <p className="foot">{copy.qrWhy}</p>
       </Card>
+      {code && <WifiCode ssid={code} onClose={() => setCode("")} />}
       <Card title={copy.stations} note={stations.data ? String(stations.data.length) : undefined} order={1} className="list">
         <Loaded load={stations}>{(rows) => (
           <ul>

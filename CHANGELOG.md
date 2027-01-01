@@ -17,6 +17,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Notify when a device joins for the first time, and when the internet drops for more than 40 seconds
 - Watch a device, such as a camera, and get a notification when it drops and when it returns
 - Measure the connection every minute and say whether trouble is at home, on the line, or at the provider, with a report to copy
+- Show a QR code guests scan to join a Wi-Fi network
 - Show the status bar icon, and bring the hidden window back from the Dock on macOS
 
 ## [1.0.1] - 2026-12-26

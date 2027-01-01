@@ -71,6 +71,38 @@ pub fn clear_secondary(id: &str) -> Result<(), String> {
     }
 }
 
+fn wifi_entry(ssid: &str) -> AppResult<Entry> {
+    Entry::new(SERVICE, &format!("wifi-{ssid}"))
+        .map_err(|e| AppError::new("KEYCHAIN", e.to_string()))
+}
+
+pub fn wifi(ssid: &str) -> AppResult<Option<String>> {
+    match wifi_entry(ssid)?.get_password() {
+        Ok(password) => Ok(Some(password)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(AppError::new("KEYCHAIN", e.to_string())),
+    }
+}
+
+/// `None` forgets it.
+pub fn save_wifi(ssid: &str, password: Option<&str>) -> AppResult<()> {
+    let entry = wifi_entry(ssid)?;
+    let result = match password {
+        Some(p) if (8..=63).contains(&p.len()) => entry.set_password(p),
+        Some(_) => {
+            return Err(AppError::new(
+                "VALIDATION_ERROR",
+                "Mật khẩu Wi-Fi dài từ 8 đến 63 ký tự.",
+            ));
+        }
+        None => match entry.delete_credential() {
+            Err(keyring::Error::NoEntry) => Ok(()),
+            other => other,
+        },
+    };
+    result.map_err(|e| AppError::new("KEYCHAIN", e.to_string()))
+}
+
 pub fn clear() {
     let _ = forget();
 }

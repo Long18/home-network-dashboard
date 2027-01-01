@@ -21,7 +21,8 @@ const MAX_POINTS: u64 = 360;
 const LOOKUP_SECS: u64 = 1800;
 /// One lost ping in five.
 const BAD_LOSS: f64 = 20.0;
-const SLOW_HOME_MS: f64 = 80.0;
+/// A sleepy laptop on Wi-Fi can average close to 100 ms without anything being wrong.
+const SLOW_HOME_MS: f64 = 150.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
