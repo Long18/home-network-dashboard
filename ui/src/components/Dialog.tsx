@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useApp, type Confirm } from "../lib/app";
 import { invalidateCache } from "../lib/cache";
 import { errText } from "../lib/format";
@@ -7,6 +7,8 @@ import { Button } from "./Button";
 import { Icon } from "./Icon";
 
 const settle = [0.2, 0.9, 0.3, 1] as const;
+/** As long as the way out below. */
+const LEAVE_MS = 300;
 
 interface Props {
   title: ReactNode;
@@ -33,6 +35,15 @@ export function Dialog({ title, closeLabel, onClose, locked, children }: Props) 
     return () => element?.close();
   }, []);
 
+  // By the clock and not by the animation, which stands still while the window is covered.
+  const gone = useRef(onClose);
+  gone.current = onClose;
+  useEffect(() => {
+    if (!leaving) return;
+    const id = setTimeout(() => gone.current(), LEAVE_MS);
+    return () => clearTimeout(id);
+  }, [leaving]);
+
   return (
     <dialog
       ref={dialog}
@@ -51,7 +62,6 @@ export function Dialog({ title, closeLabel, onClose, locked, children }: Props) 
             ? { height: { duration: 0.2, ease: settle }, width: { duration: 0.2, delay: 0.08, ease: settle }, opacity: { duration: 0.12, delay: 0.18 } }
             : { opacity: { duration: 0.12 }, width: { duration: 0.28, delay: 0.05, ease: settle }, height: { duration: 0.36, delay: 0.17, ease: settle } }
         }
-        onAnimationComplete={() => { if (leaving) onClose(); }}
       >
         <motion.div className="sheet-body" initial={{ opacity: 0 }} animate={{ opacity: leaving ? 0 : 1 }} transition={leaving ? { duration: 0.08 } : { duration: 0.22, delay: 0.3 }}>
           <h2 id="dialog-title">{title}</h2>
