@@ -46,6 +46,9 @@ pub struct LocalStore {
     /// The owner wants to hear when one of these drops.
     #[serde(default)]
     pub watched: BTreeSet<String>,
+    /// Ping the router and the internet once a minute.
+    #[serde(default = "yes")]
+    pub measure_quality: bool,
 }
 
 impl Default for LocalStore {
@@ -63,8 +66,13 @@ impl Default for LocalStore {
             known_router: String::new(),
             newcomers: BTreeSet::new(),
             watched: BTreeSet::new(),
+            measure_quality: true,
         }
     }
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_language() -> String {

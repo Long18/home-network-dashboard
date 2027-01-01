@@ -1,6 +1,6 @@
 import { useState, type PointerEvent } from "react";
 import { useApp } from "../lib/app";
-import { fmtMbps, fmtWhen } from "../lib/format";
+import { fmtWhen } from "../lib/format";
 import type { Point } from "../lib/types";
 
 function niceMax(v: number) {
@@ -10,8 +10,10 @@ function niceMax(v: number) {
 }
 
 /** Download and upload over time. The pointer reads the values at one moment. `plain` leaves the times out. */
-export function Chart({ points, tall, plain }: { points: Point[]; tall?: boolean; plain?: boolean }) {
+export function Chart({ points, tall, plain, unit = "Mbps", names }: { points: Point[]; tall?: boolean; plain?: boolean; unit?: string; names?: [string, string] }) {
   const { copy } = useApp();
+  const [downName, upName] = names ?? [copy.download, copy.upload];
+  const value = (v: number) => `${v.toFixed(1)} ${unit}`;
   const [hover, setHover] = useState<number | null>(null);
   const real = points.filter((p) => !p.gap);
   if (real.length < 2) return <p className="none">{real.length ? copy.warmup : copy.noHistory}</p>;
@@ -42,12 +44,12 @@ export function Chart({ points, tall, plain }: { points: Point[]; tall?: boolean
   return (
     <figure className="chart" data-tall={tall}>
       <figcaption>
-        <span className="key down">{copy.download}{shown && <b> {fmtMbps(shown.down)}</b>}</span>
-        <span className="key up">{copy.upload}{shown && <b> {fmtMbps(shown.up)}</b>}</span>
+        <span className="key down">{downName}{shown && <b> {value(shown.down)}</b>}</span>
+        <span className="key up">{upName}{shown && <b> {value(shown.up)}</b>}</span>
       </figcaption>
       <div className="chart-plot" onPointerMove={move} onPointerLeave={() => setHover(null)}>
-        <span className="chart-max">{max} Mbps</span>
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${copy.download}, ${copy.upload}. ${copy.peak} ${max} Mbps`}>{draw("up")}{draw("down")}</svg>
+        <span className="chart-max">{max} {unit}</span>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${downName}, ${upName}. ${copy.peak} ${max} ${unit}`}>{draw("up")}{draw("down")}</svg>
         {shown && <span className="chart-cursor" style={{ left: `${x(shown)}%` }} />}
       </div>
       {!plain && <div className="chart-axis"><span>{fmtWhen(start)}</span><span>{shown ? fmtWhen(shown.at) : ""}</span><span>{fmtWhen(start + span)}</span></div>}

@@ -36,6 +36,9 @@ export function Settings() {
   const setNotify = async (change: Partial<typeof snap.notify>) => {
     try { await invoke("set_notify", { notify: { ...snap.notify, ...change } }); await refresh(); } catch (e) { sayProblem(e); }
   };
+  const setMeasure = async (on: boolean) => {
+    try { await invoke("set_measure_quality", { on }); await refresh(); } catch (e) { sayProblem(e); }
+  };
   const signOut = async () => {
     clearCache();
     try { await invoke("logout"); clearCache(); await refresh(); } catch (e) { sayProblem(e); }
@@ -87,6 +90,7 @@ export function Settings() {
           <Button submit blocked={url.trim() === routerUrl && copy.nothingChanged}>{copy.save}</Button>
         </form>
         {!snap.demo && <SavedPassword />}
+        <Toggle name={copy.measureQuality} about={copy.measureQualityWhy} on={snap.measureQuality} onChange={(on) => void setMeasure(on)} />
         <Toggle name={copy.autoRefresh} about={copy.autoRefreshWhy} on={look.autoRefresh} onChange={(autoRefresh) => setLook({ autoRefresh })} />
         <Setting name={snap.demo ? "Demo" : (snap.username ?? copy.username)} about={copy.logoutWhy}><Button onClick={() => void signOut()}>{copy.logout}</Button></Setting>
       </Card>

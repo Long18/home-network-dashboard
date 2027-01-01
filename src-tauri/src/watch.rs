@@ -42,6 +42,8 @@ impl Outage {
 #[derive(Default)]
 pub struct Watch {
     internet: Outage,
+    /// When the last ping ran, and whether it got out. Empty when the router itself did not answer.
+    pub reached: Option<(u64, bool)>,
     devices: BTreeMap<String, Outage>,
 }
 
@@ -102,19 +104,19 @@ pub async fn review(
     }
 
     let mut watch = state.watch.lock().await;
+    // The modem can hold an address while nothing gets through, so a fresh ping has a say too.
+    let stuck = watch
+        .reached
+        .is_some_and(|(at, out)| !out && now.saturating_sub(at) < 120);
     if let Some(wan) = wan
-        && let Some(change) = watch.internet.check(wan.connected, now, INTERNET_WAIT)
+        && let Some(change) = watch
+            .internet
+            .check(wan.connected && !stuck, now, INTERNET_WAIT)
         && settings.internet
     {
         messages.push(match (change, en) {
-            (Change::Lost, false) => (
-                "Mất Internet".into(),
-                "Modem báo không còn kết nối ra ngoài.".into(),
-            ),
-            (Change::Lost, true) => (
-                "Internet is down".into(),
-                "The modem reports no connection.".into(),
-            ),
+            (Change::Lost, false) => ("Mất Internet".into(), "Không còn kết nối ra ngoài.".into()),
+            (Change::Lost, true) => ("Internet is down".into(), "Nothing gets out.".into()),
             (Change::Back, false) => ("Có Internet lại".into(), "Kết nối đã trở lại.".into()),
             (Change::Back, true) => (
                 "Internet is back".into(),

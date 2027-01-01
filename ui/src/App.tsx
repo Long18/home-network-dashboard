@@ -31,6 +31,7 @@ const PREFETCH: [Feature | null, string, Record<string, unknown>?][] = [
   [null, "get_eth_ports"], [null, "get_static_dhcp"], [null, "get_mac_filter"],
   [null, "get_ssid_traffic"], [null, "get_destinations"],
   [null, "get_history", { hours: 168 }], [null, "get_history", { hours: 720 }],
+  [null, "get_quality", { hours: 24 }],
   ["dhcp", "get_dhcp"], ["dhcp", "get_dhcp_pools"],
   ["firewall", "get_firewall"], ["firewall", "get_port_forwards"], ["firewall", "get_dmz"], ["firewall", "get_alg"],
   ["parental", "get_parental"], ["guest", "get_guest"], ["qos", "get_qos"], ["mesh", "get_mesh"],

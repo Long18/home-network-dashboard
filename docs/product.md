@@ -7,6 +7,7 @@ Capability is detected at runtime, not assumed from the model name.
 ## Session
 
 - Talk to the router over the LAN only
+- Outside the LAN the app reaches GitHub for updates, and pings 1.1.1.1 and the provider's first router once a minute unless that is turned off in Settings
 - Log in with the owner's router account
 - Keep the session cookie or ubus token in memory
 - After a successful login, keep the modem username and password in the OS keychain so the next launch can sign in once. Logout clears that entry. Never write the password to settings, logs, docs, or Git

@@ -10,6 +10,7 @@ mod models;
 mod multi;
 mod openwrt;
 mod parse;
+mod quality;
 mod scan;
 mod store;
 mod update;
@@ -60,6 +61,7 @@ pub struct AppState {
     pub(crate) restore_tried: std::sync::atomic::AtomicBool,
     pub(crate) multi: Mutex<multi::MultiState>,
     pub(crate) watch: Mutex<watch::Watch>,
+    pub(crate) quality: Mutex<quality::QualityStore>,
     pub(crate) app: tauri::AppHandle,
     credentials: std::sync::Mutex<Option<(String, String)>>,
 }
@@ -162,6 +164,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
                 inner.store.notify.clone(),
                 inner.store.newcomers.iter().cloned().collect(),
                 inner.store.watched.iter().cloned().collect(),
+                inner.store.measure_quality,
             ),
             inner.session_expired,
             protected_with(&inner, &local),
@@ -187,7 +190,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
             }
         }
     };
-    let (theme, language, notify, newcomers, watched) = store;
+    let (theme, language, notify, newcomers, watched, measure_quality) = store;
     Snapshot {
         authenticated,
         username,
@@ -204,6 +207,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
         notify,
         newcomers,
         watched,
+        measure_quality,
     }
 }
 
@@ -292,6 +296,20 @@ async fn set_watched(
     persist(&inner);
     drop(inner);
     Ok(snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn set_measure_quality(state: State<'_, AppState>, on: bool) -> Result<Snapshot, String> {
+    let mut inner = state.inner.lock().await;
+    inner.store.measure_quality = on;
+    persist(&inner);
+    drop(inner);
+    Ok(snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn get_quality(state: State<'_, AppState>, hours: u32) -> Result<quality::Report, String> {
+    Ok(state.quality.lock().await.report(hours))
 }
 
 #[tauri::command]
@@ -1689,7 +1707,7 @@ pub fn run() {
                         url: store.router_url.clone(),
                     },
                     store,
-                    config_dir: dir,
+                    config_dir: dir.clone(),
                     backend: Backend::None,
                     lock: None,
                     capabilities: Capabilities::unknown(),
@@ -1705,6 +1723,7 @@ pub fn run() {
                 restore_tried: std::sync::atomic::AtomicBool::new(false),
                 multi: Mutex::new(multi::MultiState::default()),
                 watch: Mutex::new(watch::Watch::default()),
+                quality: Mutex::new(quality::QualityStore::load(&dir)),
                 app: app.handle().clone(),
                 credentials: std::sync::Mutex::new(None),
             });
@@ -1714,6 +1733,14 @@ pub fn run() {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(20)).await;
                     collect::collect_once(&state).await;
+                }
+            });
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = handle.state::<AppState>();
+                loop {
+                    quality::probe_once(&state).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 }
             });
             let show = MenuItem::with_id(app, "show", "Mở", true, None::<&str>)?;
@@ -1765,6 +1792,8 @@ pub fn run() {
             accept_device,
             set_notify,
             set_watched,
+            set_measure_quality,
+            get_quality,
             get_log,
             detect_router,
             scan_main_routers,

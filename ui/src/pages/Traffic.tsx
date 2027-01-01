@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Card } from "../components/Card";
+import { QualityCard } from "../components/QualityCard";
 import { Chart } from "../components/Chart";
 import { Choice, Loaded, RowEnd, Search } from "../components/Controls";
 import { Title } from "../components/Title";
@@ -27,7 +28,9 @@ export function Traffic() {
 
       <Card title={copy.live}><Chart points={samples} /></Card>
 
-      <Card title={copy.trend} order={1}>
+      <QualityCard order={1} />
+
+      <Card title={copy.trend} order={2}>
         <Choice label={copy.trend} value={hours} onChange={setHours} options={[[24, copy.hours24], [168, copy.days7], [720, copy.days30]]} />
         <Loaded load={history}>{(h) => (
           <>
@@ -43,7 +46,7 @@ export function Traffic() {
         <p className="foot">{copy.estimated}</p>
       </Card>
 
-      <Card title={copy.ssidTraffic} order={2}>
+      <Card title={copy.ssidTraffic} order={3}>
         <Loaded load={ssid}>{(rows) => (
           <ul className="usage">
             {rows.map((r) => {
@@ -61,7 +64,7 @@ export function Traffic() {
       </Card>
 
       {shown && (
-        <Card title={copy.linkTrend} order={3}>
+        <Card title={copy.linkTrend} order={4}>
           <Choice label={copy.linkTrend} value={shown.name} onChange={setLink} options={links.map((r) => [r.name, r.name] as const)} />
           <Chart points={toPoints(shown.points)} />
           <p className="foot">{history.data?.ssid?.includes(shown) ? copy.ssidWhy : copy.lanWhy}</p>
@@ -81,7 +84,7 @@ function Destinations() {
   const rows = load.data?.items.filter((r) => has(`${r.host} ${r.ip} ${who(r.device)}`, query)) ?? [];
   const ready = load.data?.capability === "available" && load.data.items.length > 0;
   return (
-    <Card title={copy.destinations} note={ready ? String(load.data!.items.length) : undefined} order={4} className={ready ? "list" : ""}>
+    <Card title={copy.destinations} note={ready ? String(load.data!.items.length) : undefined} order={5} className={ready ? "list" : ""}>
       <Loaded load={load}>{(d) => d.capability !== "available" ? <p className="none">{copy.destWhy}</p> : !d.items.length ? <p className="none">{d.message || copy.empty}</p> : (
         <>
           <div className="list-search"><Search value={query} onChange={setQuery} label={copy.searchDest} /></div>

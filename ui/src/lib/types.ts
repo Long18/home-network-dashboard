@@ -7,7 +7,7 @@ export interface Snapshot {
   router: { reachable: boolean; provider: string; model?: string | null; version?: string | null; url: string };
   lock?: { lockLeft: number; lockAfter: number; loginTimes?: number } | null;
   capabilities: Record<string, Cap>; localMacs?: string[]; theme: string; language: string; sessionExpired: boolean;
-  notify: { newDevice: boolean; internet: boolean }; newcomers: string[]; watched: string[];
+  notify: { newDevice: boolean; internet: boolean }; newcomers: string[]; watched: string[]; measureQuality: boolean;
 }
 export interface Device {
   ip: string; mac: string; name: string; hostname: string; portType: string; deviceType?: string;
@@ -40,6 +40,13 @@ export interface Series { name: string; points: RawPoint[] }
 export interface History {
   points: RawPoint[]; note?: string | null; ssid?: Series[]; lan?: Series[];
   peakDownloadMbps?: number | null; peakUploadMbps?: number | null; downloadedBytes?: number; uploadedBytes?: number;
+}
+export interface Ping { ms: number | null; jitter: number | null; loss: number }
+export type Place = "home" | "line" | "outside";
+export interface Quality {
+  points: { at: number; home: Ping; line: Ping | null; outside: Ping }[];
+  home: Ping | null; line: Ping | null; outside: Ping | null; minutes: number;
+  troubles: { at: number; place: Place; loss: number }[]; verdict: Place | null;
 }
 export interface Point { at: number; down: number; up: number; gap?: boolean }
 export interface Update { current: string; latest?: string | null; newer: boolean; notes?: string | null }

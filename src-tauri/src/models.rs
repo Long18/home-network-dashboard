@@ -379,6 +379,7 @@ pub struct Snapshot {
     pub notify: crate::store::Notify,
     pub newcomers: Vec<String>,
     pub watched: Vec<String>,
+    pub measure_quality: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

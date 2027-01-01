@@ -722,6 +722,24 @@ form.setting .button {
   font-size: 15px;
 }
 
+.stats.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--text);
+  font-size: var(--body);
+}
+
+.card-body > .sheet-buttons {
+  margin-top: 12px;
+}
+
 .usage {
   display: grid;
   gap: 14px;
@@ -852,7 +870,11 @@ form.setting .button {
     padding-inline: 10px;
   }
 
-  .stats {
+  .stats.three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stats:not(.three) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
