@@ -7,6 +7,7 @@ export interface Snapshot {
   router: { reachable: boolean; provider: string; model?: string | null; version?: string | null; url: string };
   lock?: { lockLeft: number; lockAfter: number; loginTimes?: number } | null;
   capabilities: Record<string, Cap>; localMacs?: string[]; theme: string; language: string; sessionExpired: boolean;
+  notify: { newDevice: boolean; internet: boolean }; newcomers: string[];
 }
 export interface Device {
   ip: string; mac: string; name: string; hostname: string; portType: string; deviceType?: string;
@@ -27,7 +28,7 @@ export interface Optic { link: string; rxPower: string; txPower: string; tempera
 export interface Radio { id: string; ssid: string; channel?: number | null; enabled: boolean; encryption?: string | null }
 export interface EthPort { port: number; link: string; speed: string; rxErrors?: number | null; txErrors?: number | null; rxBytes?: number | null; txBytes?: number | null }
 export interface Lease { ip: string; hostname: string; mac: string }
-export interface Alert { message: string; severity: string }
+export interface Alert { kind: string; message: string; severity: string; mac?: string | null }
 export interface NetEvent { at: string; message: string }
 export interface SsidTraffic { ssid: string; downloadMbps?: number | null; uploadMbps?: number | null; sent?: number; received?: number }
 export interface Destinations {

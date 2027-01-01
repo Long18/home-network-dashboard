@@ -319,6 +319,15 @@ form.setting .button {
   padding: 12px 14px 6px;
 }
 
+.new-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 14px;
+  padding: 12px 14px;
+}
+
 .tick {
   flex: none;
   width: 16px;

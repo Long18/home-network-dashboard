@@ -1,8 +1,26 @@
-use crate::models::LogEntry;
+use crate::models::{Device, LogEntry};
 use crate::parse::{norm_mac, valid_mac};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
+
+/// What may leave the window as a system notification.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notify {
+    pub new_device: bool,
+    pub internet: bool,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self {
+            new_device: true,
+            internet: true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +33,16 @@ pub struct LocalStore {
     pub protected: Vec<String>,
     pub nicknames: std::collections::BTreeMap<String, String>,
     pub log: Vec<LogEntry>,
+    #[serde(default)]
+    pub notify: Notify,
+    /// Every device met on `known_router`. Another router starts over.
+    #[serde(default)]
+    pub known: BTreeSet<String>,
+    #[serde(default)]
+    pub known_router: String,
+    /// Met later, and not yet accepted by the owner.
+    #[serde(default)]
+    pub newcomers: BTreeSet<String>,
 }
 
 impl Default for LocalStore {
@@ -27,6 +55,10 @@ impl Default for LocalStore {
             protected: vec![],
             nicknames: Default::default(),
             log: vec![],
+            notify: Notify::default(),
+            known: BTreeSet::new(),
+            known_router: String::new(),
+            newcomers: BTreeSet::new(),
         }
     }
 }
@@ -66,6 +98,38 @@ impl LocalStore {
         }
     }
 
+    /// Returns the devices never met before, and whether the store changed. Everything on a router
+    /// seen for the first time counts as known.
+    pub fn meet(&mut self, router: &str, devices: &[Device]) -> (Vec<String>, bool) {
+        if devices.is_empty() {
+            return (vec![], false);
+        }
+        if self.known_router != router {
+            self.known_router = router.into();
+            self.known = devices.iter().map(|d| d.mac.clone()).collect();
+            self.newcomers.clear();
+            return (vec![], true);
+        }
+        let new: Vec<String> = devices
+            .iter()
+            .filter(|d| {
+                !d.mac.is_empty()
+                    && !self.known.contains(&d.mac)
+                    && !self.newcomers.contains(&d.mac)
+            })
+            .map(|d| d.mac.clone())
+            .collect();
+        self.newcomers.extend(new.iter().cloned());
+        let changed = !new.is_empty();
+        (new, changed)
+    }
+
+    pub fn accept(&mut self, mac: &str) {
+        let mac = norm_mac(mac);
+        self.newcomers.remove(&mac);
+        self.known.insert(mac);
+    }
+
     pub fn push_log(&mut self, action: &str, target: &str, ok: bool, detail: &str) {
         self.log.insert(
             0,
@@ -87,4 +151,52 @@ fn chrono_like_now() -> String {
         .unwrap()
         .as_secs();
     format!("{secs}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(mac: &str) -> Device {
+        serde_json::from_value(serde_json::json!({
+            "id": "", "ip": "", "mac": mac, "port": "", "deviceType": "", "status": "", "portType": "",
+            "lastSeen": "", "name": "", "hostname": "", "ssid": null, "online": true, "blocked": false,
+            "protected": false, "domain": ""
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_a_device_never_met_is_new() {
+        let (a, b) = (device("02:00:00:00:00:01"), device("02:00:00:00:00:02"));
+        let mut store = LocalStore::default();
+        assert!(store.meet("r1", std::slice::from_ref(&a)).0.is_empty());
+        // Away and back again is not new.
+        assert!(store.meet("r1", &[]).0.is_empty());
+        assert!(store.meet("r1", std::slice::from_ref(&a)).0.is_empty());
+        assert_eq!(
+            store.meet("r1", &[a.clone(), b.clone()]).0,
+            std::slice::from_ref(&b.mac)
+        );
+        // Told once, listed until accepted.
+        assert!(store.meet("r1", &[a.clone(), b.clone()]).0.is_empty());
+        assert!(store.newcomers.contains(&b.mac));
+        store.accept(&b.mac);
+        assert!(store.newcomers.is_empty());
+        assert!(store.meet("r1", std::slice::from_ref(&b)).0.is_empty());
+        // A different router is a different house.
+        assert!(
+            store
+                .meet("r2", &[device("02:00:00:00:00:09")])
+                .0
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn settings_from_an_older_version_still_load() {
+        let old = r#"{"routerUrl":"https://192.168.1.1","provider":"auto","theme":"dark","protected":[],"nicknames":{},"log":[]}"#;
+        let store: LocalStore = serde_json::from_str(old).unwrap();
+        assert!(store.notify.new_device && store.known.is_empty());
+    }
 }

@@ -29,7 +29,7 @@ export function Home() {
   // The weakest signal first: those are the devices worth opening.
   const first = [...online].sort((a, b) => (rssi(a.mac) ?? 0) - (rssi(b.mac) ?? 0)).slice(0, SHOWN);
   const problems = (alerts.data ?? []).filter((a, i, all) => all.findIndex((b) => b.message === a.message) === i);
-  const news = problems.length ? problems.map((a) => ({ text: a.message, when: "" })) : (events.data ?? []).map((e) => ({ text: e.message, when: fmtWhen(e.at) }));
+  const news = problems.length ? problems.map((a) => ({ text: a.message, when: "", mac: a.mac })) : (events.data ?? []).map((e) => ({ text: e.message, when: fmtWhen(e.at), mac: null }));
   const down = traffic?.warmup ? null : traffic?.downloadMbps;
   const connected = wan.data ? wan.data.connected : snap.router.reachable;
 
@@ -91,7 +91,7 @@ export function Home() {
               <ul className="notices">
                 {news.slice(0, SHOWN).map((n, i) => (
                   <li key={i}>
-                    <button type="button" className="plain-notice" onClick={() => go("router", "log")}>
+                    <button type="button" className="plain-notice" onClick={() => (n.mac ? open(n.mac) : go("router", "log"))}>
                       {problems.length > 0 && <span className="dot" data-status="problem" />}
                       <strong>{withNames(n.text, devices)}</strong>
                       {n.when && <span>{n.when}</span>}

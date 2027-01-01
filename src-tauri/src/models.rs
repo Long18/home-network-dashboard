@@ -376,6 +376,8 @@ pub struct Snapshot {
     pub theme: String,
     pub language: String,
     pub session_expired: bool,
+    pub notify: crate::store::Notify,
+    pub newcomers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -455,6 +457,8 @@ pub struct AlertItem {
     pub kind: String,
     pub severity: String,
     pub message: String,
+    /// The device it is about.
+    pub mac: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -35,6 +35,10 @@ export function DeviceDialog({ id, onClose }: { id: string; onClose: () => void 
   const [error, setError] = useState("");
   const changed = name.trim() !== wasName || kind !== wasKind || (device && !local && safe !== device.protected);
 
+  async function accept() {
+    try { await invoke("accept_device", { mac }); invalidateCache(); await refresh(); void readCached("get_alerts").catch(() => undefined); }
+    catch (e) { setError(errText(e)); }
+  }
   async function save(close: () => void) {
     setSaving(true);
     setError("");
@@ -68,6 +72,12 @@ export function DeviceDialog({ id, onClose }: { id: string; onClose: () => void 
             <span className="dot" data-status={device?.blocked ? "problem" : online ? "ok" : undefined} />
             {device?.blocked ? copy.blocked : online ? copy.onlineNow : client?.stale ? copy.stale : copy.offline}
           </p>
+          {mac && snap.newcomers.some((m) => same(m, mac)) && (
+            <div className="sheet-list new-device">
+              <p>{copy.newcomerWhy}</p>
+              <Button small strong onClick={() => void accept()}>{copy.knownDevice}</Button>
+            </div>
+          )}
           <div className="sheet-list">
             <Facts items={[
               [copy.connection, device?.ssid || client?.ssid || (device ? (isWifi(device) ? "Wi-Fi" : copy.wired) : client?.connection)],

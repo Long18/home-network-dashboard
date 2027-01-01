@@ -35,7 +35,7 @@ async fn sample(state: &AppState) {
         return;
     }
     let traffic = read_traffic(state, kind).await;
-    let devices = read_devices(state, kind).await.unwrap_or_default();
+    let devices = read_devices(state, kind).await.ok();
     let wan = read_wan(state, kind).await;
     let optic = read_optic(state, kind).await;
     let system = read_system(state, kind).await;
@@ -54,7 +54,9 @@ async fn sample(state: &AppState) {
     let ssid_rates = ssid_link_rates(&history, &ssid, now);
     let lan_rates = lan_link_rates(&history, &ports, now);
     history.attach_links(now, ssid_rates, lan_rates);
-    note_devices(&mut history, &devices, &mut alerts);
+    if let Some(devices) = &devices {
+        note_devices(&mut history, devices);
+    }
     note_wan(&mut history, wan.as_ref().ok(), &mut alerts);
     note_uptime(
         &mut history,
@@ -67,6 +69,7 @@ async fn sample(state: &AppState) {
                 kind: "weak-wifi".into(),
                 severity: "warn".into(),
                 message: format!("Sóng yếu trên {}", station.mac),
+                mac: Some(station.mac.clone()),
             });
         }
     }
@@ -78,16 +81,20 @@ async fn sample(state: &AppState) {
             kind: "optic".into(),
             severity: "warn".into(),
             message: format!("Công suất quang thu {rx} dBm ngoài khoảng −27…−8"),
+            mac: None,
         });
     }
     note_ssid(&mut history, &ssid);
     note_lan(&mut history, &ports);
     history.primed = true;
     drop(history);
+    if kind != RouterAdapter::Demo {
+        crate::watch::review(state, devices.as_deref(), wan.as_ref().ok(), &mut alerts).await;
+    }
     *state.alerts.lock().await = alerts;
 }
 
-fn note_devices(history: &mut HistoryStore, devices: &[Device], alerts: &mut Vec<AlertItem>) {
+fn note_devices(history: &mut HistoryStore, devices: &[Device]) {
     let online: Vec<String> = devices
         .iter()
         .filter(|d| d.online)
@@ -96,12 +103,7 @@ fn note_devices(history: &mut HistoryStore, devices: &[Device], alerts: &mut Vec
     if !history.seen_macs.is_empty() {
         for mac in &online {
             if !history.seen_macs.iter().any(|seen| seen == mac) {
-                history.push_event("join", &format!("Thiết bị mới {mac}"));
-                alerts.push(AlertItem {
-                    kind: "unknown-device".into(),
-                    severity: "warn".into(),
-                    message: format!("Thiết bị lạ {mac}"),
-                });
+                history.push_event("join", &format!("Thiết bị vào mạng {mac}"));
             }
         }
         let previous = history.seen_macs.clone();
@@ -133,6 +135,7 @@ fn note_wan(history: &mut HistoryStore, wan: Option<&WanStatus>, alerts: &mut Ve
             kind: "wan-down".into(),
             severity: "bad".into(),
             message: "Internet đang mất kết nối".into(),
+            mac: None,
         });
     }
     history.wan_up = Some(wan.connected);
@@ -148,6 +151,7 @@ fn note_uptime(history: &mut HistoryStore, uptime: Option<u64>, alerts: &mut Vec
             kind: "reboot".into(),
             severity: "warn".into(),
             message: "Modem vừa khởi động lại".into(),
+            mac: None,
         });
     }
     if uptime.is_some() {

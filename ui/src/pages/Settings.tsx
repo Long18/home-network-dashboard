@@ -33,6 +33,9 @@ export function Settings() {
   const setLanguage = async (language: string) => {
     try { await invoke("set_language", { language }); await refresh(); } catch (e) { sayProblem(e); }
   };
+  const setNotify = async (change: Partial<typeof snap.notify>) => {
+    try { await invoke("set_notify", { notify: { ...snap.notify, ...change } }); await refresh(); } catch (e) { sayProblem(e); }
+  };
   const signOut = async () => {
     clearCache();
     try { await invoke("logout"); clearCache(); await refresh(); } catch (e) { sayProblem(e); }
@@ -64,7 +67,12 @@ export function Settings() {
         <Toggle name={copy.animations} on={look.motion} onChange={(motion) => setLook({ motion })} />
       </Card>
 
-      <Card title={copy.updates} order={2} className="list">
+      <Card title={copy.notifications} order={2} className="list">
+        <Toggle name={copy.notifyNew} about={copy.notifyNewWhy} on={snap.notify.newDevice} onChange={(newDevice) => void setNotify({ newDevice })} />
+        <Toggle name={copy.notifyInternet} about={copy.notifyInternetWhy} on={snap.notify.internet} onChange={(internet) => void setNotify({ internet })} />
+      </Card>
+
+      <Card title={copy.updates} order={3} className="list">
         <Setting name={`${copy.app} ${version.data ?? update?.current ?? ""}`} about={updates.err || (update ? (update.newer ? `${copy.updateAvailable} ${update.latest}` : copy.upToDate) : copy.loading)}>
           {update?.newer ? <Button strong working={updating} onClick={install}>{copy.installUpdate}</Button>
             : <Button working={checking} onClick={() => { setChecking(true); void updates.reload().finally(() => setChecking(false)); }}>{copy.checkUpdate}</Button>}
@@ -73,7 +81,7 @@ export function Settings() {
         <Setting name={copy.allReleases}><Button onClick={() => void openUrl(RELEASES)}>GitHub</Button></Setting>
       </Card>
 
-      <Card title={copy.router} order={3} className="list">
+      <Card title={copy.router} order={4} className="list">
         <form className="setting" onSubmit={(e) => { e.preventDefault(); if (url.trim() !== routerUrl) void store(url.trim(), look.mode).then(() => say(copy.saved)); }}>
           <label className="field"><span>{copy.modemAddress}</span><input value={url} inputMode="url" required onChange={(e) => setUrl(e.target.value)} /></label>
           <Button submit blocked={url.trim() === routerUrl && copy.nothingChanged}>{copy.save}</Button>

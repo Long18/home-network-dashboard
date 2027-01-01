@@ -14,6 +14,7 @@ mod scan;
 mod store;
 mod update;
 mod vault;
+mod watch;
 mod zte;
 
 pub use discover::{DiscoverReport, run as discover_router};
@@ -58,6 +59,8 @@ pub struct AppState {
     pub(crate) alerts: Mutex<Vec<AlertItem>>,
     pub(crate) restore_tried: std::sync::atomic::AtomicBool,
     pub(crate) multi: Mutex<multi::MultiState>,
+    pub(crate) watch: Mutex<watch::Watch>,
+    pub(crate) app: tauri::AppHandle,
     credentials: std::sync::Mutex<Option<(String, String)>>,
 }
 
@@ -93,7 +96,7 @@ fn map_err(err: AppError) -> String {
     serde_json::to_string(&err).unwrap_or(err.message)
 }
 
-fn persist(inner: &Inner) {
+pub(crate) fn persist(inner: &Inner) {
     inner.store.save(inner.config_dir.clone());
 }
 
@@ -128,7 +131,7 @@ fn apply_local(inner: &Inner, mut devices: Vec<Device>) -> Vec<Device> {
 }
 
 pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
-    let (backend, router, lock, capabilities, theme, language, session_expired, protected, local) = {
+    let (backend, router, lock, capabilities, store, session_expired, protected, local) = {
         let inner = state.inner.lock().await;
         let backend = match &inner.backend {
             Backend::None => None,
@@ -153,8 +156,12 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
             inner.router.clone(),
             inner.lock.clone(),
             inner.capabilities.clone(),
-            inner.store.theme.clone(),
-            inner.store.language.clone(),
+            (
+                inner.store.theme.clone(),
+                inner.store.language.clone(),
+                inner.store.notify.clone(),
+                inner.store.newcomers.iter().cloned().collect(),
+            ),
             inner.session_expired,
             protected_with(&inner, &local),
             local,
@@ -179,6 +186,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
             }
         }
     };
+    let (theme, language, notify, newcomers) = store;
     Snapshot {
         authenticated,
         username,
@@ -192,6 +200,8 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
         theme,
         language,
         session_expired,
+        notify,
+        newcomers,
     }
 }
 
@@ -244,6 +254,30 @@ async fn set_protected(
 ) -> Result<Snapshot, String> {
     let mut inner = state.inner.lock().await;
     inner.store.protect(&mac, on);
+    persist(&inner);
+    drop(inner);
+    Ok(snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn accept_device(state: State<'_, AppState>, mac: String) -> Result<Snapshot, String> {
+    let mut inner = state.inner.lock().await;
+    inner.store.accept(&mac);
+    persist(&inner);
+    drop(inner);
+    let mac = crate::parse::norm_mac(&mac);
+    state
+        .alerts
+        .lock()
+        .await
+        .retain(|a| a.kind != "unknown-device" || a.mac.as_ref() != Some(&mac));
+    Ok(snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn set_notify(state: State<'_, AppState>, notify: store::Notify) -> Result<Snapshot, String> {
+    let mut inner = state.inner.lock().await;
+    inner.store.notify = notify;
     persist(&inner);
     drop(inner);
     Ok(snapshot(&state).await)
@@ -1618,6 +1652,7 @@ async fn get_alg(state: State<'_, AppState>) -> Result<Vec<AlgToggle>, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app
                 .path()
@@ -1649,6 +1684,8 @@ pub fn run() {
                 alerts: Mutex::new(Vec::new()),
                 restore_tried: std::sync::atomic::AtomicBool::new(false),
                 multi: Mutex::new(multi::MultiState::default()),
+                watch: Mutex::new(watch::Watch::default()),
+                app: app.handle().clone(),
                 credentials: std::sync::Mutex::new(None),
             });
             let handle = app.handle().clone();
@@ -1705,6 +1742,8 @@ pub fn run() {
             save_settings,
             set_nickname,
             set_protected,
+            accept_device,
+            set_notify,
             get_log,
             detect_router,
             scan_main_routers,
