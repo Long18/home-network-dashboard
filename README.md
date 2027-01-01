@@ -43,6 +43,10 @@ Screenshots use sample data.
 - OpenWrt: DHCP, wireless, firewall, and port forward when ubus can read them
 - Combine multiple routers into one visual network map and a device list merged by MAC
 - History, alerts, and step diagnosis while the app is open
+- System notifications when a device joins for the first time, the internet drops, or a device you watch goes offline
+- A connection check every minute that says whether trouble is at home, on the line, or at the provider, with a report to copy
+- A QR code guests scan to join a Wi-Fi network. You type the password once and it stays in the OS keychain
+- Blocking hours for a device, on Huawei denylist firmware. The app has to be running and signed in at those times
 - Three styles, five colours, light and dark, with blur and window opacity
 - Vietnamese by default, with an English toggle
 

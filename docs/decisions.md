@@ -32,4 +32,6 @@ One row per decision. Newer rows win if they conflict.
 | 2027-01-01 | 17 pages became 6; router readings share one page | Most pages held one or two readings |
 | 2027-01-01 | `@mdi/js` (Apache-2.0) and JetBrains Mono (OFL-1.1) added | Icons and font come from packages |
 | 2027-01-01 | goey-toast keeps its shape and movement, and takes its colours from the active style | Owner wants Goey Toast, in the Dotfiles look |
+| 2027-01-01 | Blocking hours run in the app and only lift their own block | The firmware page for timed rules is not mapped, and the owner approved this write |
+| 2027-01-01 | A device is new only if the app never met it on this router | Every phone that came back was reported as unknown |
 | 2027-01-01 | The window is transparent, which needs Tauri's `macos-private-api` | Blur and opacity settings. This rules out the Mac App Store, which the app does not use |

@@ -22,6 +22,10 @@ Compared against the app, UniWRT / UnTangled, and a read-only crawl of this HG80
 | Destinations and websites | Unsupported on Huawei | No session or DNS table found | ARP is not browsing history. The Traffic page lists and searches them when an adapter reports conntrack or DNS |
 | Per-device internet rate | Unsupported on Huawei | Huawei firmware does not provide it | ZTE H196A reports per-client rates in the device dialog |
 | Whole-home monitoring | Implemented | ZTE verified | Secondary ZTE H196A, Huawei, OpenWrt, or ping-only routers; read-only topology and devices merged by MAC |
+| New device, lost internet, and watched device notifications | Implemented | Local | Sent by the app while it runs. Watching covers devices on the main router |
+| Connection quality and place of trouble | Implemented | Local | Pings the router, the provider's first router, and 1.1.1.1 |
+| Guest Wi-Fi QR code | Implemented | Not read | The owner types the password; the router is not asked |
+| Blocking hours | Implemented | Uses MAC block | Runs in the app, not on the router. Not yet tried on the real modem |
 | VPN, Smart Queue, ad blocking | Unsupported | Needs OpenWrt | This ONT cannot run OpenWrt |
 | Root, firmware unlock, config upload | Not done | Research repos describe these | Out of scope |
 
