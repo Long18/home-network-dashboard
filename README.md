@@ -104,6 +104,7 @@ Do not commit modem passwords, cookies, or real device inventories. Session cred
 - [Decisions](docs/decisions.md)
 - [Endpoints](docs/endpoints.md)
 - [Feature matrix](docs/feature-matrix.md)
+- [Verification](docs/verification.md)
 - [Security](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
 - Agent rules: [AGENTS.md](AGENTS.md)
