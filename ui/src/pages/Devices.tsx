@@ -86,7 +86,7 @@ export function Devices() {
                     <Icon name={deviceKind(d)} size={18} />
                     <span className="row-name">{nameOf(d)}</span>
                     {snap.watched.some((m) => same(m, d.mac)) && <Icon name="watched" size={15} />}
-                    <code>{d.ip}</code>
+                    {nameOf(d) !== d.ip && <code>{d.ip}</code>}
                     <span className="row-end">{d.blocked ? copy.blocked : !d.online ? copy.offline : rssi != null ? <Signal rssi={rssi} /> : copy.onlineNow}</span>
                   </button>
                 </li>

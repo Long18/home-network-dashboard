@@ -1,9 +1,9 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/backend";
 import { useState } from "react";
 import { change } from "../lib/actions";
 import { useApp } from "../lib/app";
 import { cached, invalidateCache, readCached } from "../lib/cache";
-import { capOk, clientKey, errText, fmtMbps, fmtUptime, isWifi, KINDS, kindOf, nameOf, same, type Kind } from "../lib/format";
+import { capOk, clientKey, errText, fmtMbps, fmtUptime, isWifi, KINDS, kindOf, known, nameOf, same, type Kind } from "../lib/format";
 import { say } from "../lib/note";
 import { NETWORK_ARGS, type Network, type Station } from "../lib/types";
 import { useLoad } from "../lib/useLoad";
@@ -20,14 +20,14 @@ export function DeviceDialog({ id, onClose }: { id: string; onClose: () => void 
   const client = network?.clients.find((c) => clientKey(c) === id || same(c.mac, id));
   const device = devices.find((d) => same(d.mac, id));
   const mac = device?.mac ?? client?.mac ?? "";
-  const title = device ? nameOf(device) : client?.name || client?.ip || client?.mac || copy.unnamed;
+  const title = device ? nameOf(device) : known(client?.name) || client?.ip || client?.mac || copy.unnamed;
 
   const stations = useLoad<Station[]>("get_stations");
   const filter = useLoad<{ mode?: string | null }>("get_mac_filter");
   const station = stations.data?.find((s) => same(s.mac, mac));
   const local = Boolean(snap.localMacs?.some((m) => same(m, mac)));
   const wasKind = kindOf(mac, `${title} ${device?.hostname ?? ""} ${device?.deviceType ?? ""}`);
-  const wasName = device?.name ?? client?.name ?? "";
+  const wasName = known(device?.name ?? client?.name);
 
   const [name, setName] = useState(wasName);
   const [kind, setKind] = useState<Kind>(wasKind);

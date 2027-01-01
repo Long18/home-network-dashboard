@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/backend";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
 import { Button } from "../components/Button";
@@ -31,10 +31,15 @@ export function Settings() {
   };
   const setMode = (mode: Look["mode"]) => { setLook({ mode }); void store(routerUrl, mode); };
   const setLanguage = async (language: string) => {
-    try { await invoke("set_language", { language }); await refresh(); } catch (e) { sayProblem(e); }
+    try { await invoke("set_language", { language }); clearCache(); await refresh(); } catch (e) { sayProblem(e); }
   };
   const setNotify = async (change: Partial<typeof snap.notify>) => {
     try { await invoke("set_notify", { notify: { ...snap.notify, ...change } }); await refresh(); } catch (e) { sayProblem(e); }
+  };
+  const [testing, setTesting] = useState(false);
+  const sendTest = async () => {
+    setTesting(true);
+    try { await invoke("test_notification"); say(copy.sent); } catch (e) { sayProblem(e); } finally { setTesting(false); }
   };
   const setMeasure = async (on: boolean) => {
     try { await invoke("set_measure_quality", { on }); await refresh(); } catch (e) { sayProblem(e); }
@@ -56,7 +61,7 @@ export function Settings() {
           </div>
         </Setting>
         <Setting name={copy.brightness}><Choice label={copy.brightness} value={look.mode} onChange={setMode} options={MODES.map((m) => [m, copy[m]] as const)} /></Setting>
-        <Setting name={copy.language}><Choice label={copy.language} value={snap.language === "en" ? "en" : "vi"} onChange={(l) => void setLanguage(l)} options={[["vi", "Tiếng Việt"], ["en", "English"]]} /></Setting>
+        <Setting name={copy.language}><Choice label={copy.language} value={snap.language === "vi" ? "vi" : "en"} onChange={(l) => void setLanguage(l)} options={[["en", "English"], ["vi", "Tiếng Việt"]]} /></Setting>
       </Card>
 
       <Card title={copy.window} order={1} className="list">
@@ -73,6 +78,7 @@ export function Settings() {
       <Card title={copy.notifications} order={2} className="list">
         <Toggle name={copy.notifyNew} about={copy.notifyNewWhy} on={snap.notify.newDevice} onChange={(newDevice) => void setNotify({ newDevice })} />
         <Toggle name={copy.notifyInternet} about={copy.notifyInternetWhy} on={snap.notify.internet} onChange={(internet) => void setNotify({ internet })} />
+        <Setting name={copy.notifyTest} about={copy.notifyTestWhy}><Button working={testing} onClick={() => void sendTest()}>{copy.send}</Button></Setting>
       </Card>
 
       <Card title={copy.updates} order={3} className="list">

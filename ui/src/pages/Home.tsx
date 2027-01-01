@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/backend";
 import { useState } from "react";
 import { Backdrop } from "../components/Backdrop";
 import { Button } from "../components/Button";

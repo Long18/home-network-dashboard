@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./lib/backend";
 import { GooeyToaster } from "goey-toast";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -57,14 +57,14 @@ export function App() {
   const [busy, setBusy] = useState(true);
   const main = useRef<HTMLElement>(null);
   const look = useLook();
-  const copy = t(snap?.language === "en" ? "en" : "vi");
+  const copy = t(snap?.language === "vi" ? "vi" : "en");
 
   async function refresh() {
     const next = await invoke<Snapshot>("get_snapshot");
     setSnap(next);
     setLook({ mode: MODES.includes(next.theme as Look["mode"]) ? (next.theme as Look["mode"]) : "auto" });
-    document.documentElement.lang = next.language === "en" ? "en" : "vi";
-    if (next.sessionExpired) sayProblem(t(next.language === "en" ? "en" : "vi").sessionExpired);
+    document.documentElement.lang = next.language === "vi" ? "vi" : "en";
+    if (next.sessionExpired) sayProblem(t(next.language === "vi" ? "vi" : "en").sessionExpired);
     setDevices(next.authenticated ? await invoke<Device[]>("list_devices") : []);
     if (next.authenticated) setSystem(await invoke<System>("get_system").catch(() => null));
   }

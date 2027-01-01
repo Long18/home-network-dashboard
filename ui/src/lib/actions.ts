@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./backend";
 import type { Confirm } from "./app";
 import { nameOf } from "./format";
 import type { Copy } from "./i18n";

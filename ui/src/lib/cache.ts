@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./backend";
 
 type Args = Record<string, unknown>;
 interface Entry {

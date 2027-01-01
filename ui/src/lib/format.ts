@@ -36,7 +36,11 @@ export function toPoints(rows: RawPoint[]): Point[] {
 
 export const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export const has = (text: string, query: string) => text.toLowerCase().includes(query.trim().toLowerCase());
-export const nameOf = (d: Device) => d.name || d.hostname || d.ip || d.mac;
+/** The backend names a nameless device "Unnamed", which tells nothing when half the list has it. */
+export const known = (name?: string | null) => (!name || name === "Unnamed" || name === "Chưa đặt tên" ? "" : name);
+export const nameOf = (d: Device) => known(d.name) || known(d.hostname) || d.ip || d.mac;
+/** Some firmwares give the bare number. */
+export const withUnit = (value: string | null | undefined, unit: string) => (value && /^-?[\d.]+$/.test(value) ? `${value} ${unit}` : value);
 export const clientKey = (c: Client) => c.mac || `${c.parent}:${c.ip}:${c.name}`;
 export const isWifi = (d: Device) => d.portType.toLowerCase().includes("wifi") || Boolean(d.ssid);
 export const linkUp = (p: EthPort) => /^up$/i.test(p.link);

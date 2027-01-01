@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/backend";
 import { useState } from "react";
 import { Card } from "../components/Card";
 import { Choice, Facts, Loaded, OnOff, RowEnd, Search, Signal, Toggle } from "../components/Controls";
@@ -7,7 +7,7 @@ import { Title } from "../components/Title";
 import { WifiCode } from "../components/WifiCode";
 import { can, copyText, sectionsOf, useApp, type Section } from "../lib/app";
 import { cached } from "../lib/cache";
-import { capOk, deviceKind, fmtBytes, fmtUptime, fmtWhen, has, linkUp, nameOf, same, withNames } from "../lib/format";
+import { capOk, deviceKind, fmtBytes, fmtUptime, fmtWhen, has, known, linkUp, nameOf, same, withNames, withUnit } from "../lib/format";
 import { NETWORK_ARGS, type Device, type EthPort, type Lease, type NetEvent, type Network, type Optic, type Radio, type Station, type Wan } from "../lib/types";
 import { REFRESH, useLoad } from "../lib/useLoad";
 
@@ -61,10 +61,11 @@ function Internet() {
   return (
     <>
       <Card title={copy.connection} note={wan.data ? (wan.data.connected ? copy.onlineNow : copy.offline) : undefined} className="list">
-        <Loaded load={wan}>{(w) => <Facts items={[["IPv4", w.ip], ["Gateway", w.gateway], ["DNS", w.dns], [copy.mode, w.mode], ["VLAN", w.vlan], ["MTU", w.mtu], [copy.uptime, fmtUptime(w.uptimeSecs)], ["IPv6", w.ipv6], ["DNS IPv6", w.ipv6Dns], ["DDNS", w.ddns], ["NTP", w.ntp]]} />}</Loaded>
+        <Loaded load={wan}>{(w) => <Facts items={[["IPv4", w.ip], ["Gateway", w.gateway], ["DNS", w.dns], [copy.mode, w.mode], ["VLAN", w.vlan], ["MTU", w.mtu], [copy.uptime, fmtUptime(w.uptimeSecs)], // A link-local address only works inside the house.
+          ["IPv6", w.ipv6?.toLowerCase().startsWith("fe80") ? null : w.ipv6], ["DNS IPv6", w.ipv6Dns], ["DDNS", w.ddns], ["NTP", w.ntp]]} />}</Loaded>
       </Card>
       <Card title={copy.optic} order={1} className="list">
-        <Loaded load={optic}>{(o) => <Facts items={[[copy.connection, o.link], ["RX", `${o.rxPower} dBm`], ["TX", `${o.txPower} dBm`], [copy.temperature, o.temperature], [copy.voltage, o.voltage], [copy.bias, o.bias]]} />}</Loaded>
+        <Loaded load={optic}>{(o) => <Facts items={[[copy.connection, /^(ok|up)$/i.test(o.link) ? copy.connected : o.link], ["RX", `${o.rxPower} dBm`], ["TX", `${o.txPower} dBm`], [copy.temperature, withUnit(o.temperature, "°C")], [copy.voltage, withUnit(o.voltage, "mV")], [copy.bias, withUnit(o.bias, "mA")]]} />}</Loaded>
       </Card>
     </>
   );
@@ -84,7 +85,7 @@ function Wireless() {
       <Card title={copy.networks} className="list">
         <Loaded load={radios}>{(rows) => (
           <ul>
-            {[...rows.filter((r) => r.ssid).map((r) => ({ ssid: r.ssid, on: r.enabled, about: [r.channel != null && `${copy.channel} ${r.channel}`, r.encryption].filter(Boolean).join(" · ") })), ...others].map((r, i) => (
+            {[...rows.filter((r) => r.ssid).map((r) => ({ ssid: r.ssid, on: r.enabled, about: [r.channel != null && `${r.channel > 14 ? "5" : "2.4"} GHz · ${copy.channel} ${r.channel}`, r.encryption].filter(Boolean).join(" · ") })), ...others].map((r, i) => (
               <li key={`${r.ssid}-${i}`}>
                 <button type="button" className="row" onClick={() => setCode(r.ssid)}>
                   <span className="dot" data-status={r.on ? "ok" : undefined} />
@@ -126,6 +127,8 @@ function Wireless() {
 function Guest() {
   const { copy } = useApp();
   const guest = useLoad<{ ssid: string; enabled: boolean }>("get_guest");
+  // Not every firmware marks a network as the guest one.
+  if (guest.err && !guest.data) return null;
   return <Card title={copy.guest} order={2} className="list"><Loaded load={guest}>{(g) => <Facts items={[[g.ssid, <OnOff on={g.enabled} />, g.ssid]]} />}</Loaded></Card>;
 }
 function Mesh() {
@@ -156,7 +159,7 @@ function Leases({ rows }: { rows: Lease[] }) {
         return (
           <li key={r.mac + r.ip}>
             <button type="button" className="row" onClick={() => (d ? open(d.mac) : void copyText(r.ip, copy))}>
-              <span className="row-name">{d ? nameOf(d) : r.hostname || r.mac}</span>
+              <span className="row-name">{d ? nameOf(d) : known(r.hostname) || r.mac}</span>
               <code>{r.mac}</code>
               <span className="row-end">{r.ip}</span>
             </button>
@@ -229,7 +232,7 @@ function Priority() {
     <>
       {capOk(snap, "qosDscp") && qos.data && (
         <Card title={copy.priority} className="list">
-          {devices.filter((d) => d.online).map((d) => <Toggle key={d.mac} name={nameOf(d)} about={d.ip} on={on(d)} blocked={d.protected && !on(d) && copy.protectWhy} onChange={() => change(d)} />)}
+          {devices.filter((d) => d.online).map((d) => <Toggle key={d.mac} name={nameOf(d)} about={nameOf(d) === d.ip ? undefined : d.ip} on={on(d)} blocked={d.protected && !on(d) && copy.protectWhy} onChange={() => change(d)} />)}
           <p className="foot">{copy.qosWhy}</p>
         </Card>
       )}

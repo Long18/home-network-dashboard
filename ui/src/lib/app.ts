@@ -34,9 +34,9 @@ export function useApp(): AppState {
 /** Which readings this router can answer. */
 export type Feature = "guest" | "parental" | "wireless" | "dhcp" | "firewall" | "mesh" | "qos" | "macFilter";
 export function can(snap: Snapshot, feature: Feature) {
-  const { capabilities: caps, provider, demo } = snap;
+  const { capabilities: caps, provider } = snap;
   switch (feature) {
-    case "parental": case "mesh": return caps[feature] === "available" || demo;
+    case "parental": case "mesh": return caps[feature] === "available";
     case "wireless": case "dhcp": return provider === "openwrt" || capOk(snap, feature);
     case "firewall": return capOk(snap, "firewall") || capOk(snap, "portForward");
     case "qos": return capOk(snap, "qosDscp") || provider === "openwrt";

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { PAGES, sectionsOf, useApp } from "../lib/app";
 import { cached } from "../lib/cache";
-import { clientKey, deviceKind, has, kindOf, nameOf, same } from "../lib/format";
+import { clientKey, deviceKind, has, kindOf, known, nameOf, same } from "../lib/format";
 import { NETWORK_ARGS, type Network } from "../lib/types";
 import { Dialog } from "./Dialog";
 import { Icon, type IconName } from "./Icon";
@@ -19,7 +19,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
     ...PAGES.filter((id) => has(copy[id], query)).map((id) => ({ key: id, icon: id, label: copy[id], run: () => go(id) })),
     ...sectionsOf(snap).filter((id) => has(copy[id], query)).map((id) => ({ key: `router-${id}`, icon: "router" as const, label: copy[id], about: copy.router, run: () => go("router", id) })),
     ...(query.trim() ? devices.filter((d) => has(`${nameOf(d)} ${d.ip} ${d.mac}`, query)).slice(0, 12).map((d) => ({ key: d.mac, icon: deviceKind(d), label: nameOf(d), about: d.ip, run: () => open(d.mac) })) : []),
-    ...(query.trim() ? others.filter((c) => has(`${c.name} ${c.ip} ${c.mac}`, query)).slice(0, 12).map((c) => ({ key: clientKey(c), icon: kindOf(c.mac, c.name), label: c.name || c.ip || c.mac, about: c.ip, run: () => open(clientKey(c)) })) : []),
+    ...(query.trim() ? others.filter((c) => has(`${c.name} ${c.ip} ${c.mac}`, query)).slice(0, 12).map((c) => ({ key: clientKey(c), icon: kindOf(c.mac, c.name), label: known(c.name) || c.ip || c.mac, about: c.ip, run: () => open(clientKey(c)) })) : []),
   ];
   const pick = (item?: Item) => { if (item) { onClose(); item.run(); } };
   return (

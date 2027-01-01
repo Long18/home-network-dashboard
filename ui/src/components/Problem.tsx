@@ -11,7 +11,7 @@ export class ProblemBoundary extends Component<{ children: ReactNode }, { error:
 
   render() {
     if (this.state.error === null) return this.props.children;
-    const copy = t(document.documentElement.lang === "en" ? "en" : "vi");
+    const copy = t(document.documentElement.lang === "vi" ? "vi" : "en");
     return (
       <main className="empty" role="alert">
         <h1 className="title">{copy.broken}</h1>

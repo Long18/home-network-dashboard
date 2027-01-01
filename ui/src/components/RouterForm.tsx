@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/backend";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../lib/app";
 import { putCache } from "../lib/cache";

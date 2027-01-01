@@ -8,6 +8,6 @@ export function say(title: string) {
 }
 
 /** The toast opens up to show the reason, and stays long enough to read it. */
-export function sayProblem(e: unknown, title = t(document.documentElement.lang === "en" ? "en" : "vi").failed) {
+export function sayProblem(e: unknown, title = t(document.documentElement.lang === "vi" ? "vi" : "en").failed) {
   gooeyToast.error(title, { description: errText(e), duration: 7000 });
 }

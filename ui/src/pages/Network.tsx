@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/backend";
 import { motion } from "motion/react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/Button";
@@ -10,7 +10,7 @@ import { RouterForm } from "../components/RouterForm";
 import { Title } from "../components/Title";
 import { useApp } from "../lib/app";
 import { putCache } from "../lib/cache";
-import { clientKey, fmtMbps, has, kindOf, WEAK } from "../lib/format";
+import { clientKey, fmtMbps, has, kindOf, known, WEAK } from "../lib/format";
 import { useLook } from "../lib/look";
 import { sayProblem } from "../lib/note";
 import { NETWORK_ARGS, type Client, type Network as Data, type RouterConfig, type RouterNode } from "../lib/types";
@@ -40,7 +40,7 @@ export function Network() {
   const shown = clients.filter((c) => (scope === "all" || here(c)) && has(`${c.name} ${c.ips.join(" ")} ${c.mac} ${c.ssid}`, query));
   const main = nodes.find((n) => n.id === "main");
   const node = nodes.find((n) => n.id === picked);
-  const nameOf = (c: Client) => c.name || c.ip || c.mac || copy.unnamed;
+  const nameOf = (c: Client) => known(c.name) || c.ip || c.mac || copy.unnamed;
 
   const refresh = async () => {
     setReading(true);
