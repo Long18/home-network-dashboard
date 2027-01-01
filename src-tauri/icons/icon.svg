@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="t"><rect x="100" y="100" width="824" height="824" rx="190"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#1d5a43"/><stop offset="1" stop-color="#0c2a20"/></linearGradient>
+    <radialGradient id="body" cx=".42" cy=".1" r="1"><stop stop-color="#fdfffc"/><stop offset=".6" stop-color="#dff3e6"/><stop offset="1" stop-color="#8fcfae"/></radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".35" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/></linearGradient>
+  </defs>
+  <g clip-path="url(#t)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <g fill="none" stroke="#8fcfae" stroke-width="52" stroke-linecap="round"><path d="M300 520 236 250"/><path d="M724 520 788 250"/></g>
+    <circle cx="232" cy="238" r="46" fill="#ffd27a"/><circle cx="792" cy="238" r="46" fill="#ffd27a"/>
+    <rect x="160" y="420" width="704" height="640" rx="220" fill="url(#body)"/>
+    <ellipse cx="404" cy="640" rx="62" ry="84" fill="#0c2a20"/><circle cx="426" cy="604" r="24" fill="#fff"/>
+    <ellipse cx="620" cy="640" rx="62" ry="84" fill="#0c2a20"/><circle cx="642" cy="604" r="24" fill="#fff"/>
+    <path d="M440 790q72 62 144 0" fill="none" stroke="#0c2a20" stroke-width="34" stroke-linecap="round"/>
+  </g>
+  <rect x="104" y="104" width="816" height="816" rx="186" fill="none" stroke="url(#rim)" stroke-width="8"/>
+</svg>
