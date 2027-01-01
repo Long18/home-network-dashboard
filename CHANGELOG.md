@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
 - Redesign the whole interface: a centred dock with six pages replaces the sidebar with seventeen
 - Open router and device details in a dialog instead of a side panel
 - Add Modern, Space, and TUI styles, five colours, blur, and window opacity
