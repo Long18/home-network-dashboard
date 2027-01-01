@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+- Redesign the whole interface: a centred dock with six pages replaces the sidebar with seventeen
+- Open router and device details in a dialog instead of a side panel
+- Add Modern, Space, and TUI styles, five colours, blur, and window opacity
+- Copy any reading by pressing it, and open a device from every place it appears
+- Keep a refused change on screen with the router's reason
+- Search devices behind every router, and show their rates on the map
+- New app icon
+- Show the status bar icon, and bring the hidden window back from the Dock on macOS
+
 ## [1.0.1] - 2026-12-26
 
 - Hide console windows on Windows and reuse local network addresses to speed up loading

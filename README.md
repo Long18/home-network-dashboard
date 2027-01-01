@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="Home Network Dashboard 1.0.0 showing a map of routers and connected devices" width="100%">
+  <img src="docs/images/banner.png" alt="Overview with the download rate, internet, devices, and router" width="100%">
 </p>
 
 # Home Network Dashboard
@@ -19,11 +19,11 @@ A local macOS and Windows app for monitoring your home modem, routers, and conne
 
 ### Overview
 
-![Dashboard overview with router status, interfaces, and Wi-Fi](docs/images/overview.png)
+![Overview in the Space style](docs/images/overview.png)
 
 ### Traffic
 
-![Traffic page in dark mode](docs/images/traffic.png)
+![Traffic page in light mode](docs/images/traffic.png)
 
 Screenshots use sample data.
 
@@ -43,15 +43,16 @@ Screenshots use sample data.
 - OpenWrt: DHCP, wireless, firewall, and port forward when ubus can read them
 - Combine multiple routers into one visual network map and a device list merged by MAC
 - History, alerts, and step diagnosis while the app is open
+- Three styles, five colours, light and dark, with blur and window opacity
 - Vietnamese by default, with an English toggle
 
 Unsupported capabilities stay labeled Unsupported. DSCP is not a per-device Mbps cap. The app does not invent numbers the router does not provide.
 
 ## Whole-home monitoring
 
-Sign in to the main router and open **Whole home** (**Toàn bộ mạng nhà**). Select **Add router**: the app scans the local network and lists the routers it finds. Choose a router and enter its username and password. You can also enter an address manually or add another router in ping-only mode. Adding a ZTE Mesh Controller also reads its mesh agents. The computer must be able to reach each router address.
+Sign in to the main router and open **Network** (**Mạng**). Select **Add router**: the app scans the local network and lists the routers it finds. Choose a router and enter its username and password. You can also enter an address manually or add another router in ping-only mode. Adding a ZTE Mesh Controller also reads its mesh agents. The computer must be able to reach each router address.
 
-This page only reads router data and does not change routing, Wi-Fi, or guest-network isolation. Scanning does not send login credentials. Secondary router passwords are stored in the OS keychain if you choose to save them. The app logs out of secondary routers after each read and refreshes every 30 seconds while the page is open. If a login is rejected or the router is busy, automatic reads pause; use **Edit / reconnect** to try again.
+This page only reads router data and does not change routing, Wi-Fi, or guest-network isolation. Scanning does not send login credentials. Secondary router passwords are stored in the OS keychain if you choose to save them. The app logs out of secondary routers after each read and refreshes every 30 seconds while the page is open. If a login is rejected or the router is busy, automatic reads pause; open the router and select **Edit connection** to try again.
 
 ## Download
 
