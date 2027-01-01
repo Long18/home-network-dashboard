@@ -1,0 +1,122 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+html {
+  background: transparent;
+}
+
+body {
+  background: color-mix(in oklch, var(--base) var(--opacity), transparent);
+  color: var(--text);
+  font: 430 var(--body) / 1.5 var(--font);
+  font-variant-ligatures: none;
+  user-select: none;
+  cursor: default;
+  /* With little behind the letters, a soft halo keeps them readable over any desktop. */
+  text-shadow: 0 0 14px color-mix(in oklch, var(--base) calc(100% - var(--opacity)), transparent);
+}
+
+/* No desktop to look through: large soft lights stand in for it */
+[data-window="painted"] body {
+  background:
+    radial-gradient(50% 60% at 78% 88%, color-mix(in oklch, var(--accent) 34%, transparent), transparent),
+    radial-gradient(38% 50% at 42% 20%, color-mix(in oklch, var(--text) 13%, transparent), transparent),
+    var(--base);
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+}
+
+h1,
+h2,
+h3,
+p,
+pre,
+ul {
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+ul {
+  list-style: none;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+button:not([aria-disabled="true"]),
+input[type="range"] {
+  cursor: pointer;
+}
+
+code,
+pre {
+  font: inherit;
+  text-transform: none;
+}
+
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--control);
+}
+
+.icon {
+  flex: none;
+  fill: currentcolor;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+[data-motion="off"] * {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

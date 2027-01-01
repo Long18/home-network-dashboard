@@ -1,0 +1,103 @@
+/* One hue and one accent make every surface. Panels are the text colour at a low alpha, so they
+   work over any backdrop. Styles (design/styles.css) change shape and letters, not these roles. */
+
+:root {
+  --font: "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", monospace;
+  --small: 11.5px;
+  --body: 13px;
+  --heading: 26px;
+  --huge: clamp(64px, 15vmin, 118px);
+
+  --round: 10px;
+  --round-inner: 7px;
+  --gap: 12px;
+  --column: 640px;
+  --line: 0px;
+
+  --fast: 160ms;
+  --move: 280ms;
+  --settle: cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+[data-colour="ember"] {
+  --hue: 45;
+  --tint: 0.012;
+  --accent: oklch(0.6 0.125 40);
+}
+
+[data-colour="moss"] {
+  --hue: 165;
+  --tint: 0.014;
+  --accent: oklch(0.62 0.085 160);
+}
+
+[data-colour="slate"] {
+  --hue: 250;
+  --tint: 0.016;
+  --accent: oklch(0.63 0.06 245);
+}
+
+[data-colour="honey"] {
+  --hue: 85;
+  --tint: 0.012;
+  --accent: oklch(0.78 0.135 86);
+}
+
+[data-colour="phosphor"] {
+  --hue: 150;
+  --tint: 0.02;
+  --accent: oklch(0.8 0.2 148);
+}
+
+:root[data-mode="dark"] {
+  color-scheme: dark;
+  --base: oklch(0.2 var(--tint) var(--hue));
+  --text: oklch(0.93 0.01 var(--hue));
+  --soft: oklch(0.74 0.014 var(--hue));
+  --accent-text: color-mix(in oklch, var(--accent) 72%, white);
+  --panel: oklch(1 0 0 / 0.05);
+  --control: oklch(1 0 0 / 0.08);
+  --hover: oklch(1 0 0 / 0.14);
+  --rule: oklch(1 0 0 / 0.07);
+  --sheet: oklch(0.25 var(--tint) var(--hue));
+  --danger: oklch(0.74 0.14 25);
+  --veil: oklch(0 0 0 / 0.4);
+}
+
+:root[data-mode="light"] {
+  color-scheme: light;
+  --base: oklch(0.955 var(--tint) var(--hue));
+  --text: oklch(0.26 0.015 var(--hue));
+  --soft: oklch(0.45 0.018 var(--hue));
+  --accent-text: color-mix(in oklch, var(--accent) 62%, black);
+  --panel: oklch(1 0 0 / 0.55);
+  --control: oklch(0.2 0.02 var(--hue) / 0.075);
+  --hover: oklch(0.2 0.02 var(--hue) / 0.14);
+  --rule: oklch(0.2 0.02 var(--hue) / 0.09);
+  --sheet: oklch(0.985 0.006 var(--hue));
+  --danger: oklch(0.52 0.18 27);
+  --veil: oklch(0.2 0.02 var(--hue) / 0.25);
+}
+
+:root[data-colour="honey"],
+:root[data-colour="phosphor"] {
+  --on-accent: oklch(0.18 0.03 var(--hue));
+}
+
+:root {
+  --on-accent: oklch(0.99 0.005 var(--hue));
+  /* As the window turns clear, panels take over the job of keeping text readable. */
+  --glass: color-mix(in oklch, var(--base) max(0%, 80% - var(--opacity) * 1.1), transparent);
+}
+
+[data-blur="off"] {
+  --blur: 0px;
+}
+
+[data-blur="soft"] {
+  --blur: 10px;
+}
+
+[data-blur="strong"] {
+  --blur: 28px;
+}

@@ -45,11 +45,15 @@ Every mutation needs confirmation, then a read-back of router state.
 ## UX
 
 - Vietnamese is the default language, with an English toggle
-- Sidebar pages: Overview, Whole home, Network Map, Devices, Traffic, Blocked, Parental, Guest, Wi-Fi, Internet, DHCP, Firewall, QoS, Status, Mesh, Log, Settings
-- Status header with CPU, RAM, WAN rate, and uptime when those readings exist
-- Light/dark/auto, collapsible sidebar, command palette, login card
-- Layout follows the width of the page area: tables become labelled cards when narrow, phones get a bottom bar, and tablets a drawer
-- Shared cards, rows, badges, tables, charts, and dialogs live in `ui/src/parts.tsx`; spacing and colors come from `tokens.css`
+- Six pages on a centred dock: Overview, Network, Devices, Traffic, Router, Settings. `⌘1` to `⌘6` open them, `⌘K` searches pages, devices, and parts of the router
+- Router holds everything the main router reports, in parts: Status, Internet, Wi-Fi (with guest and mesh), DHCP, Security (firewall, port forwarding, DMZ, ALG, parental), QoS, Log. A part shows only when the router can answer it
+- No sidebar or side panel. Device and router details open in a dialog in the middle of the window, and one device has the same dialog everywhere
+- Everything hangs on one centre line: title, column, map, and dock. Cards go from four columns to two to one
+- Everything on screen can be used: a reading copies its value, a name opens its details. Buttons have hover, press, focus, working, and blocked states, and a blocked one says why
+- Three styles (Modern, Space, TUI), five colours, light/dark/auto, blur, and window opacity. Text keeps a backing when the window is clear
+- On the network map a solid line is a cable and a dashed line is Wi-Fi
+- Icons come from `@mdi/js` at build time. None are drawn or stored here
+- Code: `ui/src/design` (tokens, shared look, styles), `components`, `pages`, and `lib`
 - Destructive actions need a clear confirm
 - Status is text, not color alone
 - Empty, error, and unsupported-capability states are visible

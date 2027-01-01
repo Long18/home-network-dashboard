@@ -14,12 +14,17 @@
     "windows": [
       {
         "title": "Home Network Dashboard",
-        "width": 1280,
-        "height": 840,
+        "width": 1120,
+        "height": 780,
         "minWidth": 380,
-        "minHeight": 560
+        "minHeight": 560,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 18, "y": 22 },
+        "transparent": true
       }
     ],
+    "macOSPrivateApi": true,
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
     }

@@ -1,0 +1,279 @@
+/* Space and TUI. Modern is the default in components.css. */
+
+.frame {
+  display: none;
+}
+
+.cells {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+}
+
+.cells span {
+  flex: 1;
+  height: 9px;
+  background: var(--control);
+  transition: background var(--move);
+}
+
+.cells span[data-on="true"] {
+  background: var(--accent-text);
+}
+
+:is([data-style="space"], [data-style="tui"]) {
+  --round: 0px;
+  --round-inner: 0px;
+  --edge: color-mix(in oklch, var(--accent-text) 42%, transparent);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+
+  :is(.dock, .dock button, .switch, .switch span, .dot, .dock-dot, .slider input) {
+    border-radius: 0;
+  }
+
+  .slider input::-webkit-slider-thumb {
+    width: 6px;
+    border-radius: 0;
+  }
+
+  .title {
+    letter-spacing: 0.04em;
+  }
+
+  /* What is typed keeps its own letters. */
+  input {
+    text-transform: none;
+  }
+
+  .button:active,
+  .notices button:active,
+  .dock button:active {
+    scale: none !important;
+    filter: brightness(1.25);
+  }
+
+  .dock button {
+    width: auto;
+    height: 34px;
+    padding: 0 16px;
+    font-size: 12px;
+  }
+
+  .dock {
+    padding: 0;
+    background: var(--glass);
+  }
+
+  .dock-dot {
+    top: 4px;
+    right: 4px;
+    width: 5px;
+    height: 5px;
+  }
+
+  .choice {
+    padding: 0;
+  }
+
+  .choice button > span:last-child::first-letter {
+    text-transform: inherit;
+  }
+}
+
+/* Space: a quiet instrument panel. Cut corners, hairlines, brackets around the view. */
+/* [data-mode] only outranks the mode's own colours. */
+:root[data-style="space"][data-mode] {
+  --panel: color-mix(in oklch, var(--accent-text) 7%, transparent);
+
+  .frame {
+    display: block;
+    position: fixed;
+    inset: 40px 14px 14px;
+    pointer-events: none;
+    --arm: 20px;
+    --ink: var(--edge);
+    background:
+      linear-gradient(var(--ink) 0 0) 0 0 / var(--arm) 1px,
+      linear-gradient(var(--ink) 0 0) 0 0 / 1px var(--arm),
+      linear-gradient(var(--ink) 0 0) 100% 0 / var(--arm) 1px,
+      linear-gradient(var(--ink) 0 0) 100% 0 / 1px var(--arm),
+      linear-gradient(var(--ink) 0 0) 0 100% / var(--arm) 1px,
+      linear-gradient(var(--ink) 0 0) 0 100% / 1px var(--arm),
+      linear-gradient(var(--ink) 0 0) 100% 100% / var(--arm) 1px,
+      linear-gradient(var(--ink) 0 0) 100% 100% / 1px var(--arm);
+    background-repeat: no-repeat;
+  }
+
+  .title.big {
+    color: var(--accent-text);
+    font-weight: 250;
+  }
+
+  .cards .card,
+  .column .card .card-body,
+  .sheet {
+    clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 10px);
+    border-right: 1px solid var(--edge);
+    border-bottom: 1px solid var(--edge);
+  }
+
+  .cards .card > h2 {
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .card > h2 {
+    color: var(--accent-text);
+  }
+
+  .button,
+  .dock button {
+    border: 1px solid var(--rule);
+  }
+}
+
+/* TUI: a terminal. One pixel boxes with the title in the line, and inverted selection. */
+/* [data-mode] only outranks the mode's own colours. */
+:root[data-style="tui"][data-mode] {
+  --panel: transparent;
+  --control: transparent;
+  --hover: color-mix(in oklch, var(--accent-text) 18%, transparent);
+  --rule: transparent;
+  --text: var(--accent-text);
+  --soft: color-mix(in oklch, var(--accent-text) 66%, var(--base));
+  --on-accent: var(--base);
+
+  .title::after {
+    content: "_";
+    animation: blink 1.1s steps(1) infinite;
+  }
+
+  .title.big {
+    font-size: clamp(48px, 10vmin, 78px);
+    font-weight: 400;
+  }
+
+  .cards .card,
+  .column .card .card-body,
+  .sheet,
+  .button,
+  .dock button,
+  .choice,
+  .switch,
+  .slider input,
+  .notices button,
+  .error {
+    border: 1px solid var(--edge);
+  }
+
+  .card > h2 {
+    position: absolute;
+    top: -0.75em;
+    left: 50%;
+    translate: -50%;
+    z-index: 1;
+    margin: 0 !important;
+    padding: 0 6px;
+    background: var(--base);
+    color: var(--text);
+  }
+
+  .cards {
+    row-gap: 22px;
+  }
+
+  .cards .card {
+    padding-top: 22px;
+  }
+
+  .node,
+  .client,
+  .internet,
+  .sheet-list,
+  .kinds button,
+  input:not([type="range"]),
+  select {
+    border: 1px solid var(--edge);
+  }
+
+  .column {
+    gap: 26px;
+  }
+
+  .button:not([aria-disabled="true"]):hover,
+  .dock button:hover,
+  button.row:hover,
+  button.setting:hover,
+  .notices button:hover,
+  .client:hover,
+  .node-head:hover {
+    background: var(--accent);
+    color: var(--on-accent);
+    text-shadow: none;
+  }
+
+  button.row:hover :is(code, .row-end, .row-end *, .row-name, .icon, .state),
+  .client:hover :is(small, .state),
+  .node-head:hover :is(span, small),
+  .notices button:hover .state,
+  .notices button:hover span {
+    color: inherit;
+  }
+
+  button.setting:hover .switch {
+    border-color: currentcolor;
+  }
+
+  .button.strong:not([aria-disabled="true"]):hover {
+    background: color-mix(in oklch, var(--accent) 70%, white);
+  }
+
+  .text-button:active,
+  .choice button:active,
+  .button:not([aria-disabled="true"]):active,
+  .dock button:active,
+  button.row:active,
+  button.setting:active,
+  .notices button:active,
+  .client:active,
+  .node-head:active {
+    background: var(--text);
+    color: var(--base);
+    filter: brightness(1.25);
+  }
+
+  .switch {
+    padding: 2px;
+  }
+
+  .cells span {
+    background: color-mix(in oklch, var(--accent-text) 14%, transparent);
+  }
+
+  .cells span[data-on="true"] {
+    background: var(--accent-text);
+  }
+
+  .sheet {
+    background: var(--base);
+  }
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  :is([data-style="space"], [data-style="tui"]) .dock {
+    gap: 4px;
+
+    button {
+      padding: 0 9px;
+      font-size: 11px;
+      letter-spacing: 0;
+    }
+  }
+}

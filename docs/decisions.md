@@ -28,3 +28,7 @@ One row per decision. Newer rows win if they conflict.
 | 2026-12-26 | Traffic totals are labelled as estimates | They add up recorded WAN rates and skip time when the app was not running |
 | 2026-12-26 | Enable native keyring backends on macOS and Windows; saving passwords is optional | keyring 3 defaults to a mock store, so saved passwords did not persist across launches |
 | 2026-12-26 | Adding a router starts an unauthenticated LAN scan | The user only needs to enter a username and password; credentials go only to the selected router |
+| 2027-01-01 | UI follows the Dotfiles app: centred dock, no sidebar or side panel, details in dialogs, three styles | Owner asked to apply what was learned there to this app |
+| 2027-01-01 | 17 pages became 6; router readings share one page | Most pages held one or two readings |
+| 2027-01-01 | goey-toast removed; `@mdi/js` (Apache-2.0) and JetBrains Mono (OFL-1.1) added | A short note replaces toasts; icons and font come from packages |
+| 2027-01-01 | The window is transparent, which needs Tauri's `macos-private-api` | Blur and opacity settings. This rules out the Mac App Store, which the app does not use |
