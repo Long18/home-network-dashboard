@@ -35,8 +35,7 @@ Screenshots use sample data.
 - Install updates from inside the app and restart automatically
 - List devices, with local nicknames
 - Block or unblock by MAC on Huawei denylist firmware, with confirmation and read-back
-- Temporarily disconnect a device when the firmware exposes kick
-- Protect the machine running the app from kick or block
+- Protect the machine running the app from being blocked
 - Read WAN traffic from counters
 - Show destinations only when the adapter can read conntrack, DNS, or a session table
 - Apply Huawei QoS DSCP marking when the firmware exposes it

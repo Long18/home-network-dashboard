@@ -12,6 +12,7 @@ Capability is detected at runtime, not assumed from the model name.
 - Keep the session cookie or ubus token in memory
 - After a successful login, keep the modem username and password in the OS keychain so the next launch can sign in once. Logout clears that entry. Never write the password to settings, logs, docs, or Git
 - Huawei firmware locks login after a small number of failed attempts (observed: 3). Surface remaining lock time. Post the password once as base64. Do not retry other encodings
+- The modem keeps one admin session. When another sign-in takes it, the app says so and tries again at most every five minutes with the password held in memory. A refused password is dropped, so the app never locks the modem
 - UI never stores the password
 - A Wi-Fi password typed for a guest QR code is kept in the OS keychain under that network name, and can be forgotten from the same dialog
 - Check GitHub Releases for a newer version. An installed build can download the matching asset, verify SHA256SUMS.txt, replace itself, and relaunch
@@ -33,10 +34,11 @@ Every mutation needs confirmation, then a read-back of router state.
 
 - Block / unblock by MAC when Huawei filter is in denylist mode
 - If the filter is in allowlist mode, refuse the change. Do not flip the modem to denylist
-- Kick is a temporary disconnect, not a MAC block. If the firmware has no kick operation, say so
+- Blocking keeps the device on Wi-Fi. When the last entry goes, the app turns the MAC filter off
+- Kick is a temporary disconnect, not a MAC block. If the firmware has no kick operation, say so. The HG8041X6-12 has none: its command only removes the row from the device list
 - Protect the administering machine from kick or block. Protection uses local interface MACs plus a local list, not a hardcoded address in source
 - Huawei QoS: classify by IP and remark DSCP when exposed. DSCP does not guarantee higher throughput
-- Only delete QoS rules this app created in the current session, unless the owner explicitly manages a named rule
+- Only delete QoS rules this app created, unless the owner explicitly manages a named rule. The app remembers its rules between launches and checks a rule is still its own before deleting. If it turned QoS on, it turns QoS off after its last rule
 
 - Blocking hours: saving them is the confirmation. The app blocks and unblocks at those times while it runs, keeps the read-back, and only lifts a block it made itself. Protected devices are refused. After a failure it waits five minutes
 

@@ -22,6 +22,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - English by default, with every message from the router side translated; Vietnamese stays in Settings
 - Add a button that sends a test notification
 
+### Removed
+
+- Disconnect on Huawei modems. It only removed the device from the list and never dropped it
+
 ### Fixed
 
 - The app no longer freezes when the modem session expires during a reading
@@ -32,6 +36,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Devices show the Wi-Fi network they are on, and nameless ones show their address
 - The guest network is found by its number, whatever its name is
 - Notifications are delivered on current macOS
+- QoS priority works on the HG8041X6-12, can be removed after a restart, and leaves QoS as it was
+- The app notices when another sign-in takes the modem session, and signs in again by itself
+- The MAC filter goes off again after the last blocked device is released
 - Show the status bar icon, and bring the hidden window back from the Dock on macOS
 
 ## [1.0.1] - 2026-12-26

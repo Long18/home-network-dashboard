@@ -38,3 +38,5 @@ One row per decision. Newer rows win if they conflict.
 | 2027-01-01 | English is the default; only a language chosen in Settings is kept | Owner request. Older versions saved Vietnamese without asking |
 | 2027-01-01 | Never wait for a router while holding the shared state lock | An expired modem session froze every command |
 | 2027-01-01 | macOS notifications use `mac-usernotifications` (MIT or Apache-2.0); the Tauri plugin stays for Windows and Linux | The plugin reports success through an interface current macOS ignores |
+| 2027-01-01 | No Disconnect on Huawei | Measured on a phone in use: the command does nothing but hide the row |
+| 2027-01-01 | Sign in again at most every five minutes after losing the session | The modem allows one admin; fighting for it would lock the owner out of the web page |

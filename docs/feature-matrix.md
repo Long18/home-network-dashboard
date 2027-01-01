@@ -8,7 +8,9 @@ Compared against the app, UniWRT / UnTangled, and a read-only crawl of this HG80
 | LAN IPv6 and IPv6 DNS | Implemented | Verified | Prefer a global address over `fe80::` |
 | CPU, memory, uptime, hardware, software, ONT state | Implemented | Verified | `deviceinfo.asp` |
 | LAN port byte counters | Implemented | Verified | `LANStats` on `ethinfo.asp` |
-| Connected devices, rename, block, kick | Implemented | Known | Multi-select plus online/offline filter; block and kick stay confirmed |
+| Connected devices, rename, block | Implemented | Verified | Multi-select plus online/offline filter; block stays confirmed. A blocked device stays on Wi-Fi |
+| Disconnect a device | Unsupported on Huawei | No effect | The command only removes the row from the list |
+| QoS priority for a device | Implemented | Verified | Added and removed on the HG8041X6-12; speed under load not measured |
 | Wi-Fi SSID, channel, station signal, SNR | Implemented | Verified | Passwords are never shown |
 | WAN upload and download rate | Implemented | Known | From WAN byte counters |
 | Per-SSID traffic | Implemented | Verified | `stPacketInfo` on `wlaninfo.asp`; includes local traffic, excludes wired clients. Trend uses the same counters |
