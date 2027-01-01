@@ -35,3 +35,6 @@ One row per decision. Newer rows win if they conflict.
 | 2027-01-01 | Blocking hours run in the app and only lift their own block | The firmware page for timed rules is not mapped, and the owner approved this write |
 | 2027-01-01 | A device is new only if the app never met it on this router | Every phone that came back was reported as unknown |
 | 2027-01-01 | The window is transparent, which needs Tauri's `macos-private-api` | Blur and opacity settings. This rules out the Mac App Store, which the app does not use |
+| 2027-01-01 | English is the default; only a language chosen in Settings is kept | Owner request. Older versions saved Vietnamese without asking |
+| 2027-01-01 | Never wait for a router while holding the shared state lock | An expired modem session froze every command |
+| 2027-01-01 | macOS notifications use `mac-usernotifications` (MIT or Apache-2.0); the Tauri plugin stays for Windows and Linux | The plugin reports success through an interface current macOS ignores |

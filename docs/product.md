@@ -48,7 +48,7 @@ Every mutation needs confirmation, then a read-back of router state.
 
 ## UX
 
-- Vietnamese is the default language, with an English toggle
+- English is the default language, with Vietnamese in Settings. The Rust side writes messages in Vietnamese and `ui/src/lib/english.json` translates them; a Rust test fails when one is missing
 - Six pages on a centred dock: Overview, Network, Devices, Traffic, Router, Settings. `⌘1` to `⌘6` open them, `⌘K` searches pages, devices, and parts of the router
 - Router holds everything the main router reports, in parts: Status, Internet, Wi-Fi (with guest and mesh), DHCP, Security (firewall, port forwarding, DMZ, ALG, parental), QoS, Log. A part shows only when the router can answer it
 - No sidebar or side panel. Device and router details open in a dialog in the middle of the window, and one device has the same dialog everywhere

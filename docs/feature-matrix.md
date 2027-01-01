@@ -25,7 +25,7 @@ Compared against the app, UniWRT / UnTangled, and a read-only crawl of this HG80
 | New device, lost internet, and watched device notifications | Implemented | Local | Sent by the app while it runs. Watching covers devices on the main router |
 | Connection quality and place of trouble | Implemented | Local | Pings the router, the provider's first router, and 1.1.1.1 |
 | Guest Wi-Fi QR code | Implemented | Not read | The owner types the password; the router is not asked |
-| Blocking hours | Implemented | Uses MAC block | Runs in the app, not on the router. Not yet tried on the real modem |
+| Blocking hours | Implemented | Verified | Runs in the app, not on the router. Block, unblock at the end, and removal tried on the HG8041X6-12 |
 | VPN, Smart Queue, ad blocking | Unsupported | Needs OpenWrt | This ONT cannot run OpenWrt |
 | Root, firmware unlock, config upload | Not done | Research repos describe these | Out of scope |
 

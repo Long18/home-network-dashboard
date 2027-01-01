@@ -19,6 +19,19 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Measure the connection every minute and say whether trouble is at home, on the line, or at the provider, with a report to copy
 - Show a QR code guests scan to join a Wi-Fi network
 - Block a device during chosen hours and days
+- English by default, with every message from the router side translated; Vietnamese stays in Settings
+- Add a button that sends a test notification
+
+### Fixed
+
+- The app no longer freezes when the modem session expires during a reading
+- A blocked device that the modem forgot stays in the list and can be unblocked
+- The modem log shows the log instead of menu code
+- Both bands of a Wi-Fi network are listed, with their real security name
+- Wi-Fi download and upload were swapped
+- Devices show the Wi-Fi network they are on, and nameless ones show their address
+- The guest network is found by its number, whatever its name is
+- Notifications are delivered on current macOS
 - Show the status bar icon, and bring the hidden window back from the Dock on macOS
 
 ## [1.0.1] - 2026-12-26

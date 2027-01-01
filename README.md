@@ -48,13 +48,13 @@ Screenshots use sample data.
 - A QR code guests scan to join a Wi-Fi network. You type the password once and it stays in the OS keychain
 - Blocking hours for a device, on Huawei denylist firmware. The app has to be running and signed in at those times
 - Three styles, five colours, light and dark, with blur and window opacity
-- Vietnamese by default, with an English toggle
+- English by default, with Vietnamese in Settings
 
 Unsupported capabilities stay labeled Unsupported. DSCP is not a per-device Mbps cap. The app does not invent numbers the router does not provide.
 
 ## Whole-home monitoring
 
-Sign in to the main router and open **Network** (**Mạng**). Select **Add router**: the app scans the local network and lists the routers it finds. Choose a router and enter its username and password. You can also enter an address manually or add another router in ping-only mode. Adding a ZTE Mesh Controller also reads its mesh agents. The computer must be able to reach each router address.
+Sign in to the main router and open **Network** (**Mạng** in Vietnamese). Select **Add router**: the app scans the local network and lists the routers it finds. Choose a router and enter its username and password. You can also enter an address manually or add another router in ping-only mode. Adding a ZTE Mesh Controller also reads its mesh agents. The computer must be able to reach each router address.
 
 This page only reads router data and does not change routing, Wi-Fi, or guest-network isolation. Scanning does not send login credentials. Secondary router passwords are stored in the OS keychain if you choose to save them. The app logs out of secondary routers after each read and refreshes every 30 seconds while the page is open. If a login is rejected or the router is busy, automatic reads pause; open the router and select **Edit connection** to try again.
 
