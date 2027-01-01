@@ -3,10 +3,13 @@
 use crate::AppState;
 use crate::history::now_secs;
 use crate::models::{AlertItem, Device, WanStatus};
+use std::collections::BTreeMap;
 use tauri_plugin_notification::NotificationExt;
 
 /// A short drop is normal. Only one that lasts is worth a message.
 const INTERNET_WAIT: u64 = 40;
+/// Cameras and phones leave Wi-Fi for a moment all day.
+const DEVICE_WAIT: u64 = 60;
 
 #[derive(Debug, PartialEq)]
 pub enum Change {
@@ -39,6 +42,7 @@ impl Outage {
 #[derive(Default)]
 pub struct Watch {
     internet: Outage,
+    devices: BTreeMap<String, Outage>,
 }
 
 /// Shows a system notification. A refusal by the system is not an error of the app.
@@ -117,6 +121,59 @@ pub async fn review(
                 "The connection has returned.".into(),
             ),
         });
+    }
+    if let Some(devices) = devices {
+        let watched = &inner.store.watched;
+        watch.devices.retain(|mac, _| watched.contains(mac));
+        for mac in watched {
+            let device = devices.iter().find(|d| &d.mac == mac);
+            let name = inner
+                .store
+                .nicknames
+                .get(mac)
+                .map(String::as_str)
+                .or(device.map(label))
+                .unwrap_or(mac)
+                .to_string();
+            let outage = watch.devices.entry(mac.clone()).or_default();
+            match outage.check(device.is_some_and(|d| d.online), now, DEVICE_WAIT) {
+                Some(Change::Lost) => messages.push(if en {
+                    (
+                        format!("{name} is offline"),
+                        "It has been gone for a minute.".into(),
+                    )
+                } else {
+                    (
+                        format!("{name} rớt mạng"),
+                        "Đã mất kết nối hơn một phút.".into(),
+                    )
+                }),
+                Some(Change::Back) => messages.push(if en {
+                    (format!("{name} is back"), "It is connected again.".into())
+                } else {
+                    (
+                        format!("{name} có mạng lại"),
+                        "Máy đã kết nối trở lại.".into(),
+                    )
+                }),
+                None => {}
+            }
+            if outage.told {
+                alerts.push(AlertItem {
+                    kind: "watched-offline".into(),
+                    severity: "bad".into(),
+                    message: format!(
+                        "{mac} {}",
+                        if en {
+                            "is offline"
+                        } else {
+                            "đang rớt mạng"
+                        }
+                    ),
+                    mac: Some(mac.clone()),
+                });
+            }
+        }
     }
     drop(watch);
     drop(inner);

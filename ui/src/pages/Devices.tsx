@@ -6,7 +6,7 @@ import { Icon } from "../components/Icon";
 import { Title } from "../components/Title";
 import { change } from "../lib/actions";
 import { can, useApp } from "../lib/app";
-import { capOk, deviceKind, has, isWifi, nameOf, rssiOf } from "../lib/format";
+import { capOk, deviceKind, has, isWifi, nameOf, rssiOf, same } from "../lib/format";
 import type { Device, Station } from "../lib/types";
 import { REFRESH, useLoad } from "../lib/useLoad";
 
@@ -83,6 +83,7 @@ export function Devices() {
                     {picked ? <span className="tick" /> : <span className="dot" data-status={d.blocked ? "problem" : d.online ? "ok" : undefined} />}
                     <Icon name={deviceKind(d)} size={18} />
                     <span className="row-name">{nameOf(d)}</span>
+                    {snap.watched.some((m) => same(m, d.mac)) && <Icon name="watched" size={15} />}
                     <code>{d.ip}</code>
                     <span className="row-end">{d.blocked ? copy.blocked : !d.online ? copy.offline : rssi != null ? <Signal rssi={rssi} /> : copy.onlineNow}</span>
                   </button>

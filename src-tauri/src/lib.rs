@@ -161,6 +161,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
                 inner.store.language.clone(),
                 inner.store.notify.clone(),
                 inner.store.newcomers.iter().cloned().collect(),
+                inner.store.watched.iter().cloned().collect(),
             ),
             inner.session_expired,
             protected_with(&inner, &local),
@@ -186,7 +187,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
             }
         }
     };
-    let (theme, language, notify, newcomers) = store;
+    let (theme, language, notify, newcomers, watched) = store;
     Snapshot {
         authenticated,
         username,
@@ -202,6 +203,7 @@ pub(crate) async fn snapshot(state: &AppState) -> Snapshot {
         session_expired,
         notify,
         newcomers,
+        watched,
     }
 }
 
@@ -271,6 +273,24 @@ async fn accept_device(state: State<'_, AppState>, mac: String) -> Result<Snapsh
         .lock()
         .await
         .retain(|a| a.kind != "unknown-device" || a.mac.as_ref() != Some(&mac));
+    Ok(snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn set_watched(
+    state: State<'_, AppState>,
+    mac: String,
+    on: bool,
+) -> Result<Snapshot, String> {
+    let mut inner = state.inner.lock().await;
+    let mac = crate::parse::norm_mac(&mac);
+    if on {
+        inner.store.watched.insert(mac);
+    } else {
+        inner.store.watched.remove(&mac);
+    }
+    persist(&inner);
+    drop(inner);
     Ok(snapshot(&state).await)
 }
 
@@ -1744,6 +1764,7 @@ pub fn run() {
             set_protected,
             accept_device,
             set_notify,
+            set_watched,
             get_log,
             detect_router,
             scan_main_routers,

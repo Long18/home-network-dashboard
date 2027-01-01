@@ -7,7 +7,7 @@ export interface Snapshot {
   router: { reachable: boolean; provider: string; model?: string | null; version?: string | null; url: string };
   lock?: { lockLeft: number; lockAfter: number; loginTimes?: number } | null;
   capabilities: Record<string, Cap>; localMacs?: string[]; theme: string; language: string; sessionExpired: boolean;
-  notify: { newDevice: boolean; internet: boolean }; newcomers: string[];
+  notify: { newDevice: boolean; internet: boolean }; newcomers: string[]; watched: string[];
 }
 export interface Device {
   ip: string; mac: string; name: string; hostname: string; portType: string; deviceType?: string;

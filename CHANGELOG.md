@@ -15,6 +15,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Search devices behind every router, and show their rates on the map
 - New app icon
 - Notify when a device joins for the first time, and when the internet drops for more than 40 seconds
+- Watch a device, such as a camera, and get a notification when it drops and when it returns
 - Show the status bar icon, and bring the hidden window back from the Dock on macOS
 
 ## [1.0.1] - 2026-12-26

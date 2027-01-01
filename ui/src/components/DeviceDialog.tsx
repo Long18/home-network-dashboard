@@ -31,9 +31,11 @@ export function DeviceDialog({ id, onClose }: { id: string; onClose: () => void 
   const [name, setName] = useState(wasName);
   const [kind, setKind] = useState<Kind>(wasKind);
   const [safe, setSafe] = useState(Boolean(device?.protected));
+  const wasWatched = snap.watched.some((m) => same(m, mac));
+  const [watched, setWatched] = useState(wasWatched);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const changed = name.trim() !== wasName || kind !== wasKind || (device && !local && safe !== device.protected);
+  const changed = name.trim() !== wasName || kind !== wasKind || (device && !local && safe !== device.protected) || watched !== wasWatched;
 
   async function accept() {
     try { await invoke("accept_device", { mac }); invalidateCache(); await refresh(); void readCached("get_alerts").catch(() => undefined); }
@@ -45,6 +47,7 @@ export function DeviceDialog({ id, onClose }: { id: string; onClose: () => void 
     try {
       if (name.trim() !== wasName) await invoke("set_nickname", { mac, name: name.trim() });
       if (device && !local && safe !== device.protected) await invoke("set_protected", { mac, on: safe });
+      if (watched !== wasWatched) await invoke("set_watched", { mac, on: watched });
       if (kind !== wasKind) localStorage.setItem(`hnd-icon-${mac}`, kind);
       invalidateCache();
       await refresh();
@@ -101,7 +104,7 @@ export function DeviceDialog({ id, onClose }: { id: string; onClose: () => void 
               </div>
             </>
           )}
-          {device && <div className="sheet-list"><Toggle name={copy.protect} about={local ? copy.thisComputer : copy.protectWhy} on={local || safe} blocked={local && copy.thisComputer} onChange={setSafe} /></div>}
+          {device && <div className="sheet-list"><Toggle name={copy.watch} about={copy.watchWhy} on={watched} onChange={setWatched} /><Toggle name={copy.protect} about={local ? copy.thisComputer : copy.protectWhy} on={local || safe} blocked={local && copy.thisComputer} onChange={setSafe} /></div>}
           {error && <p className="problem" role="alert">{error}</p>}
           <div className="sheet-buttons">
             {device && capOk(snap, "kick") && <Button blocked={guarded || (!device.online && copy.offline)} onClick={() => act("kick")}>{copy.kick}</Button>}

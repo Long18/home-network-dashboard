@@ -43,6 +43,9 @@ pub struct LocalStore {
     /// Met later, and not yet accepted by the owner.
     #[serde(default)]
     pub newcomers: BTreeSet<String>,
+    /// The owner wants to hear when one of these drops.
+    #[serde(default)]
+    pub watched: BTreeSet<String>,
 }
 
 impl Default for LocalStore {
@@ -59,6 +62,7 @@ impl Default for LocalStore {
             known: BTreeSet::new(),
             known_router: String::new(),
             newcomers: BTreeSet::new(),
+            watched: BTreeSet::new(),
         }
     }
 }

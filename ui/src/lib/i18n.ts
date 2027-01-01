@@ -202,6 +202,8 @@ const VI = {
   notifyInternetWhy: "Báo khi mất quá 40 giây, và khi có lại.",
   newcomerWhy: "Máy này mới vào mạng lần đầu.",
   knownDevice: "Máy quen",
+  watch: "Báo khi rớt mạng",
+  watchWhy: "Gửi thông báo nếu máy mất kết nối hơn một phút. Hợp với camera.",
   // Settings
   appearance: "Hiển thị",
   style: "Kiểu",
@@ -439,6 +441,8 @@ const EN: Copy = {
   notifyInternetWhy: "After 40 seconds without it, and when it returns.",
   newcomerWhy: "This device joined the network for the first time.",
   knownDevice: "I know it",
+  watch: "Tell me when it drops",
+  watchWhy: "Sends a notification when it is gone for over a minute. Good for cameras.",
   appearance: "Appearance",
   style: "Style",
   colour: "Colour",

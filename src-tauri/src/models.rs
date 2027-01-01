@@ -378,6 +378,7 @@ pub struct Snapshot {
     pub session_expired: bool,
     pub notify: crate::store::Notify,
     pub newcomers: Vec<String>,
+    pub watched: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

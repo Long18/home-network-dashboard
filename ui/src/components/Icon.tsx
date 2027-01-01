@@ -1,4 +1,5 @@
 import {
+  mdiBellOutline,
   mdiCctv, mdiCellphone, mdiChartLine, mdiClose, mdiDevices, mdiEthernet, mdiGamepadVariantOutline, mdiHomeOutline,
   mdiLaptop, mdiMagnify, mdiNas, mdiPrinterOutline, mdiRouterWireless, mdiSitemapOutline, mdiTablet, mdiTelevision,
   mdiTune, mdiWeb, mdiWifi, mdiWifiStrength1, mdiWifiStrength2, mdiWifiStrength3, mdiWifiStrength4,
@@ -13,6 +14,7 @@ const PATHS = {
   router: mdiRouterWireless,
   settings: mdiTune,
   search: mdiMagnify,
+  watched: mdiBellOutline,
   close: mdiClose,
   internet: mdiWeb,
   wifi: mdiWifi,
