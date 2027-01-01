@@ -1662,8 +1662,12 @@ pub fn run() {
             let show = MenuItem::with_id(app, "show", "Mở", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Thoát", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
-            TrayIconBuilder::new()
-                .menu(&menu)
+            let mut tray = TrayIconBuilder::new();
+            // Without a picture macOS shows nothing, and the hidden window has no way back.
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
@@ -1751,8 +1755,18 @@ pub fn run() {
             multi::remove_secondary_router,
             multi::scan_secondary_routers
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            // Clicking the Dock icon brings back the window that closing only hid.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event
+                && let Some(window) = _app.get_webview_window("main")
+            {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        });
 }
 
 #[cfg(test)]
