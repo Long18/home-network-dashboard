@@ -146,7 +146,7 @@ async fn tell(state: &AppState, mac: &str, unblock: bool, error: &str) {
         let name = inner.store.nicknames.get(mac).cloned();
         (
             name.unwrap_or_else(|| mac.into()),
-            inner.store.language == "en",
+            inner.store.language != "vi",
         )
     };
     let title = match (unblock, en) {

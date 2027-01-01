@@ -643,38 +643,19 @@ async fn list_devices(state: State<'_, AppState>) -> Result<Vec<Device>, String>
             }
         }
         Kind::Huawei => {
-            let hw_devices = {
-                let inner = state.inner.lock().await;
-                match &inner.backend {
-                    Backend::Huawei(h) => h.lock().await.devices().await.map_err(map_err)?,
-                    _ => unreachable!(),
-                }
-            };
-            let filter = {
-                let inner = state.inner.lock().await;
-                match &inner.backend {
-                    Backend::Huawei(h) => h.lock().await.mac_filter().await.ok(),
-                    _ => None,
-                }
-            };
-            hw_devices
-                .into_iter()
-                .map(|mut d| {
-                    d.blocked = filter
-                        .as_ref()
-                        .map(|f| crate::parse::filter_marks_blocked(f, &d.mac))
-                        .unwrap_or(false);
-                    d
-                })
-                .collect()
+            let mut hw = lock_huawei(&state).await?;
+            let found = hw.devices().await.map_err(map_err);
+            let filter = hw.mac_filter().await.ok();
+            note_huawei_expiry(&state, &mut hw).await;
+            drop(hw);
+            let hw_devices = found?;
+            crate::parse::with_blocked(hw_devices, filter.as_ref())
         }
-        Kind::OpenWrt => {
-            let inner = state.inner.lock().await;
-            match &inner.backend {
-                Backend::OpenWrt(o) => o.lock().await.devices().await.map_err(map_err)?,
-                _ => unreachable!(),
-            }
-        }
+        Kind::OpenWrt => lock_openwrt(&state)
+            .await?
+            .devices()
+            .await
+            .map_err(map_err)?,
     };
     let inner = state.inner.lock().await;
     Ok(apply_local(&inner, devices))
@@ -685,7 +666,14 @@ async fn get_mac_filter(state: State<'_, AppState>) -> Result<MacFilter, String>
     let inner = state.inner.lock().await;
     match &inner.backend {
         Backend::Mock(m) => m.mac_filter().map_err(map_err),
-        Backend::Huawei(h) => h.lock().await.mac_filter().await.map_err(map_err),
+        Backend::Huawei(_) => {
+            drop(inner);
+            lock_huawei(&state)
+                .await?
+                .mac_filter()
+                .await
+                .map_err(map_err)
+        }
         Backend::OpenWrt(_) => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "MAC filter Huawei không có trên OpenWrt.",
@@ -784,6 +772,18 @@ async fn kick_device(state: State<'_, AppState>, mac: String) -> Result<(), Stri
     result
 }
 
+/// 0 demo, 1 Huawei, 2 OpenWrt, 3 nobody. Like everything here, it lets go of `inner` before it waits
+/// for a router: a reading that finds its session expired holds the router and waits for `inner`.
+async fn signed_in(state: &AppState) -> u8 {
+    let snap = snapshot(state).await;
+    match (snap.authenticated, snap.demo, snap.provider.as_str()) {
+        (true, true, _) => 0,
+        (true, _, "huawei") => 1,
+        (true, _, "openwrt") => 2,
+        _ => 3,
+    }
+}
+
 async fn lock_huawei(state: &State<'_, AppState>) -> Result<OwnedMutexGuard<HuaweiState>, String> {
     let arc = {
         let inner = state.inner.lock().await;
@@ -845,7 +845,10 @@ async fn get_qos(state: State<'_, AppState>) -> Result<QosState, String> {
                 m.require_qos()
             }
         }
-        Backend::Huawei(h) => h.lock().await.qos().await.map_err(map_err),
+        Backend::Huawei(_) => {
+            drop(inner);
+            lock_huawei(&state).await?.qos().await.map_err(map_err)
+        }
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "QoS DSCP không khả dụng.",
@@ -988,13 +991,7 @@ async fn get_destinations(state: State<'_, AppState>) -> Result<Destinations, St
             state.inner.lock().await.capabilities.destinations = caps.destinations;
             Ok(dest)
         }
-        Kind::OpenWrt => {
-            let inner = state.inner.lock().await;
-            match &inner.backend {
-                Backend::OpenWrt(o) => Ok(o.lock().await.destinations().await),
-                _ => unreachable!(),
-            }
-        }
+        Kind::OpenWrt => Ok(lock_openwrt(&state).await?.destinations().await),
         Kind::None => Ok(Destinations {
             capability: Cap::Unknown,
             source: None,
@@ -1006,15 +1003,7 @@ async fn get_destinations(state: State<'_, AppState>) -> Result<Destinations, St
 
 #[tauri::command]
 async fn get_system(state: State<'_, AppState>) -> Result<SystemStatus, String> {
-    let kind = {
-        let inner = state.inner.lock().await;
-        match &inner.backend {
-            Backend::Huawei(h) if h.lock().await.session.is_some() => 1,
-            Backend::Mock(m) if m.authenticated => 0,
-            Backend::OpenWrt(o) if o.lock().await.token.is_some() => 2,
-            _ => 3,
-        }
-    };
+    let kind = signed_in(&state).await;
     match kind {
         1 => {
             let mut hw = lock_huawei(&state).await?;
@@ -1035,13 +1024,7 @@ async fn get_system(state: State<'_, AppState>) -> Result<SystemStatus, String> 
             pon_mode: Some("gpon".into()),
             ..SystemStatus::default()
         }),
-        2 => {
-            let inner = state.inner.lock().await;
-            match &inner.backend {
-                Backend::OpenWrt(o) => o.lock().await.system().await.map_err(map_err),
-                _ => Ok(SystemStatus::default()),
-            }
-        }
+        2 => lock_openwrt(&state).await?.system().await.map_err(map_err),
         _ => Ok(SystemStatus::default()),
     }
 }
@@ -1105,11 +1088,7 @@ async fn get_wan(state: State<'_, AppState>) -> Result<WanStatus, String> {
     }
     let openwrt = matches!(&state.inner.lock().await.backend, Backend::OpenWrt(_));
     if openwrt {
-        let inner = state.inner.lock().await;
-        return match &inner.backend {
-            Backend::OpenWrt(o) => o.lock().await.wan().await.map_err(map_err),
-            _ => unreachable!(),
-        };
+        return lock_openwrt(&state).await?.wan().await.map_err(map_err);
     }
     let demo = matches!(
         &state.inner.lock().await.backend,
@@ -1288,15 +1267,7 @@ async fn get_guest(state: State<'_, AppState>) -> Result<GuestStatus, String> {
 
 #[tauri::command]
 async fn get_wireless(state: State<'_, AppState>) -> Result<Vec<WirelessRadio>, String> {
-    let kind = {
-        let inner = state.inner.lock().await;
-        match &inner.backend {
-            Backend::Mock(m) if m.authenticated => 0,
-            Backend::Huawei(h) if h.lock().await.session.is_some() => 1,
-            Backend::OpenWrt(_) => 2,
-            _ => 3,
-        }
-    };
+    let kind = signed_in(&state).await;
     match kind {
         0 => Ok(vec![
             WirelessRadio {
@@ -1320,13 +1291,11 @@ async fn get_wireless(state: State<'_, AppState>) -> Result<Vec<WirelessRadio>, 
             note_huawei_expiry(&state, &mut hw).await;
             result
         }
-        2 => {
-            let inner = state.inner.lock().await;
-            match &inner.backend {
-                Backend::OpenWrt(o) => o.lock().await.wireless().await.map_err(map_err),
-                _ => unreachable!(),
-            }
-        }
+        2 => lock_openwrt(&state)
+            .await?
+            .wireless()
+            .await
+            .map_err(map_err),
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "Wireless is not available.",
@@ -1382,7 +1351,10 @@ async fn get_dhcp(state: State<'_, AppState>) -> Result<Vec<DhcpLease>, String> 
             note_huawei_expiry(&state, &mut hw).await;
             result
         }
-        Backend::OpenWrt(o) => o.lock().await.dhcp().await.map_err(map_err),
+        Backend::OpenWrt(_) => {
+            drop(inner);
+            lock_openwrt(&state).await?.dhcp().await.map_err(map_err)
+        }
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "DHCP is not available.",
@@ -1411,7 +1383,14 @@ async fn get_firewall(state: State<'_, AppState>) -> Result<Vec<FirewallRule>, S
             note_huawei_expiry(&state, &mut hw).await;
             result
         }
-        Backend::OpenWrt(o) => o.lock().await.firewall().await.map_err(map_err),
+        Backend::OpenWrt(_) => {
+            drop(inner);
+            lock_openwrt(&state)
+                .await?
+                .firewall()
+                .await
+                .map_err(map_err)
+        }
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "Firewall is not available.",
@@ -1431,7 +1410,14 @@ async fn get_port_forwards(state: State<'_, AppState>) -> Result<Vec<PortForward
             note_huawei_expiry(&state, &mut hw).await;
             result
         }
-        Backend::OpenWrt(o) => o.lock().await.port_forwards().await.map_err(map_err),
+        Backend::OpenWrt(_) => {
+            drop(inner);
+            lock_openwrt(&state)
+                .await?
+                .port_forwards()
+                .await
+                .map_err(map_err)
+        }
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "Port forward is not available.",
@@ -1451,7 +1437,14 @@ async fn get_system_log(state: State<'_, AppState>) -> Result<Vec<String>, Strin
             note_huawei_expiry(&state, &mut hw).await;
             result
         }
-        Backend::OpenWrt(o) => o.lock().await.system_log().await.map_err(map_err),
+        Backend::OpenWrt(_) => {
+            drop(inner);
+            lock_openwrt(&state)
+                .await?
+                .system_log()
+                .await
+                .map_err(map_err)
+        }
         _ => Err(map_err(AppError::new(
             "UNSUPPORTED",
             "System log không khả dụng.",
@@ -1610,10 +1603,11 @@ fn app_version() -> String {
 
 #[tauri::command]
 async fn set_language(state: State<'_, AppState>, language: String) -> Result<Snapshot, String> {
-    let language = if language == "en" { "en" } else { "vi" };
+    let language = if language == "vi" { "vi" } else { "en" };
     {
         let mut inner = state.inner.lock().await;
         inner.store.language = language.into();
+        inner.store.language_chosen = true;
         persist(&inner);
     }
     Ok(snapshot(&state).await)
@@ -1703,15 +1697,18 @@ async fn get_alg(state: State<'_, AppState>) -> Result<Vec<AlgToggle>, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    builder
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app
                 .path()
                 .app_config_dir()
                 .unwrap_or_else(|_| PathBuf::from("."));
             let store = LocalStore::load(dir.clone());
+            let vi = store.language == "vi";
             app.manage(AppState {
                 inner: Mutex::new(Inner {
                     router: RouterInfo {
@@ -1760,8 +1757,20 @@ pub fn run() {
                 }
             });
             schedule::start(app.handle());
-            let show = MenuItem::with_id(app, "show", "Mở", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Thoát", true, None::<&str>)?;
+            let show = MenuItem::with_id(
+                app,
+                "show",
+                if vi { "Mở" } else { "Open" },
+                true,
+                None::<&str>,
+            )?;
+            let quit = MenuItem::with_id(
+                app,
+                "quit",
+                if vi { "Thoát" } else { "Quit" },
+                true,
+                None::<&str>,
+            )?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
             let mut tray = TrayIconBuilder::new();
             // Without a picture macOS shows nothing, and the hidden window has no way back.
@@ -1812,6 +1821,7 @@ pub fn run() {
             set_measure_quality,
             get_quality,
             schedule::save_schedule,
+            watch::test_notification,
             get_log,
             detect_router,
             scan_main_routers,

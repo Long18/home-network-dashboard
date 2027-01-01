@@ -30,6 +30,9 @@ pub struct LocalStore {
     pub theme: String,
     #[serde(default = "default_language")]
     pub language: String,
+    /// Older versions saved Vietnamese without asking, so only a choice made here counts.
+    #[serde(default)]
+    pub language_chosen: bool,
     pub protected: Vec<String>,
     pub nicknames: std::collections::BTreeMap<String, String>,
     pub log: Vec<LogEntry>,
@@ -60,7 +63,8 @@ impl Default for LocalStore {
             router_url: "https://192.168.1.1".into(),
             provider: "auto".into(),
             theme: "auto".into(),
-            language: "vi".into(),
+            language: default_language(),
+            language_chosen: false,
             protected: vec![],
             nicknames: Default::default(),
             log: vec![],
@@ -80,7 +84,7 @@ fn yes() -> bool {
 }
 
 fn default_language() -> String {
-    "vi".into()
+    "en".into()
 }
 
 impl LocalStore {
@@ -90,10 +94,14 @@ impl LocalStore {
 
     pub fn load(dir: PathBuf) -> Self {
         let path = Self::path(dir);
-        fs::read_to_string(path)
+        let mut store: Self = fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if !store.language_chosen {
+            store.language = default_language();
+        }
+        store
     }
 
     pub fn save(&self, dir: PathBuf) {
@@ -207,6 +215,52 @@ mod tests {
                 .0
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn every_vietnamese_message_has_english() {
+        let table: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(include_str!("../../ui/src/lib/english.json")).unwrap();
+        let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
+        let comment = regex::Regex::new(r"(?m)^\s*//.*$").unwrap();
+        let accent = regex::Regex::new("[À-ỹ]").unwrap();
+        let mut missing = Vec::new();
+        for file in fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+            let text = fs::read_to_string(file.unwrap().path()).unwrap();
+            let code = text.split("mod tests {").next().unwrap();
+            for m in literal.captures_iter(&comment.replace_all(code, "")) {
+                // "không" is a word looked for inside messages, not one shown to anybody.
+                if accent.is_match(&m[1]) && &m[1] != "không" && !table.contains_key(&m[1]) {
+                    missing.push(m[1].to_string());
+                }
+            }
+        }
+        assert!(missing.is_empty(), "add to english.json: {missing:#?}");
+    }
+
+    /// Waiting for a router inside a match on `inner.backend` keeps `inner` locked, which once froze the app.
+    #[test]
+    fn nobody_waits_for_a_router_while_holding_the_shared_lock() {
+        let arm =
+            regex::Regex::new(r"Backend::(Huawei|OpenWrt)\((h|o)\)[^{}]*\b(h|o)\s*\.lock\(\)")
+                .unwrap();
+        for file in [
+            "lib.rs",
+            "collect.rs",
+            "multi.rs",
+            "schedule.rs",
+            "quality.rs",
+            "watch.rs",
+        ] {
+            let text =
+                fs::read_to_string(format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let code = text.split("mod tests {").next().unwrap();
+            assert!(
+                arm.find(code).is_none(),
+                "{file}: {}",
+                arm.find(code).unwrap().as_str()
+            );
+        }
     }
 
     #[test]

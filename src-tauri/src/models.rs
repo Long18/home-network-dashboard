@@ -125,7 +125,7 @@ pub struct RouterInfo {
     pub url: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     pub id: String,
@@ -406,6 +406,7 @@ impl<T> Reading<T> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SsidTraffic {
+    // Seen from the devices: received is download.
     pub index: u32,
     pub ssid: String,
     pub sent: u64,

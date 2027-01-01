@@ -23,6 +23,8 @@ pub struct HuaweiState {
     pub capabilities: Capabilities,
     pub login_lock: Option<LoginLock>,
     expired: std::sync::atomic::AtomicBool,
+    /// Wi-Fi names by number. The device list only knows the number.
+    names: std::sync::Mutex<std::collections::BTreeMap<u32, String>>,
 }
 
 #[derive(Clone)]
@@ -44,12 +46,22 @@ impl HuaweiState {
             capabilities: Capabilities::huawei_base(),
             login_lock: None,
             expired: std::sync::atomic::AtomicBool::new(false),
+            names: Default::default(),
         })
     }
 
     pub fn take_expired(&self) -> bool {
         self.expired
             .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn note_names(&self, body: &str) {
+        let found = wlan_names(body);
+        if !found.is_empty()
+            && let Ok(mut names) = self.names.lock()
+        {
+            *names = found;
+        }
     }
 
     fn note_body(&self, body: &str) {
@@ -285,7 +297,15 @@ impl HuaweiState {
                 "Không đọc được danh sách thiết bị.",
             ));
         }
+        self.note_body(&res.body);
         let mut devices = parse_devices(&res.body);
+        if let Ok(names) = self.names.lock() {
+            for d in &mut devices {
+                if let Some(number) = d.port.strip_prefix("SSID").and_then(|n| n.parse().ok()) {
+                    d.ssid = names.get(&number).cloned();
+                }
+            }
+        }
         if devices.is_empty() {
             return Err(AppError::new(
                 "DEVICE_DATA_UNAVAILABLE",
@@ -376,11 +396,12 @@ impl HuaweiState {
             ));
         }
         let devices = self.devices().await?;
-        let dev = devices
-            .iter()
-            .find(|d| d.mac == mac)
-            .ok_or_else(|| AppError::new("DEVICE_NOT_FOUND", "Không thấy thiết bị."))?;
-        if block && crate::lan::is_host_identity(&dev.mac, &dev.ip) {
+        let dev = devices.iter().find(|d| d.mac == mac);
+        // A blocked device drops off the modem's list after a while, and still has to be unblocked.
+        if block && dev.is_none() {
+            return Err(AppError::new("DEVICE_NOT_FOUND", "Không thấy thiết bị."));
+        }
+        if block && dev.is_some_and(|d| crate::lan::is_host_identity(&d.mac, &d.ip)) {
             return Err(AppError::new(
                 "DEVICE_PROTECTED",
                 "Thiết bị ưu tiên không bị chặn.",
@@ -437,7 +458,10 @@ impl HuaweiState {
                 "/html/bbsp/macfilter/add.cgi?x=InternetGatewayDevice.X_HW_Security.MacFilter&RequestFile=html/bbsp/macfilter/macfilter.asp",
                 vec![
                     ("x.SourceMACAddress".into(), mac.clone()),
-                    ("x.DeviceAlias".into(), dev.name.clone()),
+                    (
+                        "x.DeviceAlias".into(),
+                        dev.map(|d| d.name.clone()).unwrap_or_default(),
+                    ),
                     ("x.X_HW_Token".into(), token),
                 ],
             )
@@ -779,6 +803,7 @@ impl HuaweiState {
 
     pub async fn refresh_features(&mut self) {
         if let Some(body) = self.page_ok("/html/amp/wlaninfo/wlaninfo.asp").await {
+            self.note_names(&body);
             self.capabilities.wireless = if parse_wlan(&body).is_empty() {
                 Cap::Unsupported
             } else {
@@ -876,6 +901,7 @@ impl HuaweiState {
             .page_ok("/html/amp/wlaninfo/wlaninfo.asp")
             .await
             .ok_or_else(|| AppError::new("UNSUPPORTED", "Không đọc được wlaninfo.asp."))?;
+        self.note_names(&body);
         let rows = parse_ssid_traffic(&body);
         if rows.is_empty() {
             return Err(AppError::new(
@@ -890,7 +916,10 @@ impl HuaweiState {
         let mut radios = self
             .page_ok("/html/amp/wlaninfo/wlaninfo.asp")
             .await
-            .map(|body| parse_wlan(&body))
+            .map(|body| {
+                self.note_names(&body);
+                parse_wlan(&body)
+            })
             .unwrap_or_default();
         if radios.is_empty() {
             for path in [
@@ -902,8 +931,9 @@ impl HuaweiState {
                 }
             }
         }
-        radios.sort_by(|a, b| a.ssid.cmp(&b.ssid));
-        radios.dedup_by(|a, b| a.ssid == b.ssid);
+        // One name on two bands is two networks with their own channel.
+        radios.sort_by(|a, b| (&a.ssid, a.channel).cmp(&(&b.ssid, b.channel)));
+        radios.dedup_by(|a, b| a.id == b.id);
         if radios.is_empty() {
             return Err(AppError::new("UNSUPPORTED", "Wireless is not available."));
         }
@@ -1006,41 +1036,7 @@ impl HuaweiState {
             .page_ok("/html/ssmp/userlog/logview.asp")
             .await
             .ok_or_else(|| AppError::new("UNSUPPORTED", "System log is not available."))?;
-        let mut lines = parse_log_lines(&decode_js(&body));
-        if lines.len() < 2 {
-            for path in [
-                "/html/ssmp/userlog/logview.asp".to_string(),
-                "/frame.asp".to_string(),
-            ]
-            .into_iter()
-            .chain(log_fetch_paths(&body))
-            {
-                let url = if path.starts_with('/') {
-                    path
-                } else if path.starts_with("html/") {
-                    format!("/{path}")
-                } else {
-                    format!("/html/ssmp/userlog/{path}")
-                };
-                if let Ok(res) = self.get(&url).await {
-                    let extra = parse_log_lines(&decode_js(&res.body));
-                    if extra.len() > lines.len() {
-                        lines = extra;
-                    }
-                    if lines.len() >= 2 {
-                        break;
-                    }
-                }
-            }
-        }
-        let dated: Vec<_> = lines
-            .iter()
-            .filter(|l| l.contains(':') && l.chars().any(|c| c.is_ascii_digit()))
-            .cloned()
-            .collect();
-        if dated.len() >= 2 {
-            lines = dated;
-        }
+        let lines = parse_log_lines(&body);
         if lines.is_empty() {
             return Err(AppError::new(
                 "UNSUPPORTED",

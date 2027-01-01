@@ -4,7 +4,7 @@ use crate::AppState;
 use crate::history::now_secs;
 use crate::models::{AlertItem, Device, WanStatus};
 use std::collections::BTreeMap;
-use tauri_plugin_notification::NotificationExt;
+use tauri::{Manager, State};
 
 /// A short drop is normal. Only one that lasts is worth a message.
 const INTERNET_WAIT: u64 = 40;
@@ -47,15 +47,59 @@ pub struct Watch {
     devices: BTreeMap<String, Outage>,
 }
 
-/// Shows a system notification. A refusal by the system is not an error of the app.
-pub fn notify(state: &AppState, title: &str, body: &str) {
-    let _ = state
-        .app
-        .notification()
+/// macOS shows nothing until the owner agrees, so this asks the first time. The plugin used elsewhere
+/// still calls an interface that current macOS ignores without an error.
+#[cfg(target_os = "macos")]
+async fn deliver(_app: &tauri::AppHandle, title: &str, body: &str) -> Result<(), String> {
+    if !mac_usernotifications::request_auth()
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        return Err("Thông báo đang bị tắt cho app này trong Cài đặt hệ thống > Thông báo.".into());
+    }
+    mac_usernotifications::Notification::default()
+        .title(title)
+        .message(body)
+        .default_sound()
+        .send()
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn deliver(app: &tauri::AppHandle, title: &str, body: &str) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification()
         .builder()
         .title(title)
         .body(body)
-        .show();
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+/// Sends in the background. A failure goes to the app's own log.
+pub fn notify(state: &AppState, title: &str, body: &str) {
+    let (app, title, body) = (state.app.clone(), title.to_string(), body.to_string());
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = deliver(&app, &title, &body).await {
+            let state = app.state::<AppState>();
+            let mut inner = state.inner.lock().await;
+            inner.store.push_log("notify", &title, false, &e);
+            crate::persist(&inner);
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn test_notification(state: State<'_, AppState>) -> Result<(), String> {
+    let en = state.inner.lock().await.store.language != "vi";
+    let (title, body) = if en {
+        ("Home network", "Notifications work.")
+    } else {
+        ("Mạng nhà", "Thông báo đang hoạt động.")
+    };
+    deliver(&state.app, title, body).await
 }
 
 /// Runs after every reading of a real router. `None` means that reading failed, which says nothing about the network.
@@ -67,7 +111,7 @@ pub async fn review(
 ) {
     let now = now_secs();
     let mut inner = state.inner.lock().await;
-    let en = inner.store.language == "en";
+    let en = inner.store.language != "vi";
     let settings = inner.store.notify.clone();
     let mut messages: Vec<(String, String)> = Vec::new();
 
@@ -185,9 +229,9 @@ pub async fn review(
 }
 
 fn label(d: &Device) -> &str {
-    [&d.name, &d.hostname, &d.mac]
+    [&d.name, &d.hostname, &d.ip, &d.mac]
         .into_iter()
-        .find(|s| !s.is_empty())
+        .find(|s| !s.is_empty() && *s != "Chưa đặt tên")
         .map_or("", |s| s.as_str())
 }
 

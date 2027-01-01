@@ -233,7 +233,8 @@ pub fn parse_qos(body: &str) -> QosState {
         let rr = RR.get_or_init(|| re(r"new QosSmartItem\(([^)]*)\)"));
         for cap in rr.captures_iter(list) {
             let a = js_args(&cap[1]);
-            if a.len() >= 17 {
+            // The page's own code builds empty items too.
+            if a.len() >= 17 && !(a[0].is_empty() && a[5].is_empty()) {
                 rules.push(QosRule {
                     domain: a[0].clone(),
                     name: a[2].clone(),
@@ -330,6 +331,27 @@ pub fn filter_marks_blocked(filter: &MacFilter, mac: &str) -> bool {
     filter.enabled
         && filter.mode.as_deref() == Some("blacklist")
         && filter.entries.iter().any(|e| e.mac == mac)
+}
+
+/// Marks the blocked devices, and adds back those the modem no longer lists, so they can be unblocked.
+pub fn with_blocked(mut devices: Vec<Device>, filter: Option<&MacFilter>) -> Vec<Device> {
+    let Some(filter) = filter else {
+        return devices;
+    };
+    for d in &mut devices {
+        d.blocked = filter_marks_blocked(filter, &d.mac);
+    }
+    for entry in &filter.entries {
+        if filter_marks_blocked(filter, &entry.mac) && !devices.iter().any(|d| d.mac == entry.mac) {
+            devices.push(Device {
+                mac: entry.mac.clone(),
+                name: entry.alias.clone(),
+                blocked: true,
+                ..Device::default()
+            });
+        }
+    }
+    devices
 }
 
 pub fn parse_conntrack(body: &str) -> Vec<Destination> {
@@ -579,9 +601,22 @@ fn eth_errors(body: &str, port: u32) -> (Option<u64>, Option<u64>) {
 
 pub fn parse_ssid_traffic(body: &str) -> Vec<crate::models::SsidTraffic> {
     let mut names = std::collections::BTreeMap::new();
-    for radio in parse_wlan(body) {
+    let radios = parse_wlan(body);
+    for radio in &radios {
         if let Some(index) = wlan_index(&radio.id) {
-            names.insert(index, radio.ssid);
+            // One name on two bands would otherwise mix two counters in the history.
+            let twice = radios.iter().filter(|r| r.ssid == radio.ssid).count() > 1;
+            let name = match radio.channel {
+                Some(channel) if twice => {
+                    format!(
+                        "{} {}",
+                        radio.ssid,
+                        if channel > 14 { "5 GHz" } else { "2.4 GHz" }
+                    )
+                }
+                _ => radio.ssid.clone(),
+            };
+            names.insert(index, name);
         }
     }
     let mut out = Vec::new();
@@ -596,10 +631,11 @@ pub fn parse_ssid_traffic(body: &str) -> Vec<crate::models::SsidTraffic> {
         let Some(index) = wlan_index(&a[0]) else {
             continue;
         };
-        let Ok(sent) = a[1].parse::<u64>() else {
+        // The modem counts from its own side: what it sent is what the devices downloaded.
+        let Ok(received) = a[1].parse::<u64>() else {
             continue;
         };
-        let Ok(received) = a[3].parse::<u64>() else {
+        let Ok(sent) = a[3].parse::<u64>() else {
             continue;
         };
         out.push(crate::models::SsidTraffic {
@@ -620,6 +656,30 @@ pub fn parse_ssid_traffic(body: &str) -> Vec<crate::models::SsidTraffic> {
 fn wlan_index(id: &str) -> Option<u32> {
     let re = Regex::new(r"(?i)(?:WLANConfiguration|WLAN)\.?(\d+)").ok()?;
     re.captures(id)?.get(1)?.as_str().parse().ok()
+}
+
+/// The modem uses the names of the standards. People know the other ones.
+fn security_name(beacon: &str) -> Option<String> {
+    Some(
+        match beacon {
+            "" => return None,
+            "11i" => "WPA2",
+            "WPAand11i" => "WPA/WPA2",
+            "WPA3" => "WPA3",
+            "WPA2/WPA3" | "11iandWPA3" => "WPA2/WPA3",
+            "None" | "Basic" => "Open",
+            other => other,
+        }
+        .into(),
+    )
+}
+
+/// Network numbers and names, as in the port name `SSID5`.
+pub fn wlan_names(body: &str) -> std::collections::BTreeMap<u32, String> {
+    parse_wlan(body)
+        .into_iter()
+        .filter_map(|r| Some((wlan_index(&r.id)?, r.ssid)))
+        .collect()
 }
 
 pub fn parse_wlan(body: &str) -> Vec<WirelessRadio> {
@@ -649,11 +709,7 @@ pub fn parse_wlan(body: &str) -> Vec<WirelessRadio> {
             ssid,
             enabled,
             channel: a[13].parse().ok(),
-            encryption: if a[4].is_empty() {
-                None
-            } else {
-                Some(a[4].clone())
-            },
+            encryption: security_name(&a[4]),
         });
     }
     out
@@ -840,11 +896,27 @@ pub fn parse_alg(body: &str) -> Vec<crate::models::AlgToggle> {
         .collect()
 }
 
+/// The page lists which network numbers are for guests, whatever their names are.
 pub fn parse_guest_ssid(body: &str) -> Option<(String, bool)> {
-    parse_wlan(body)
-        .into_iter()
-        .find(|r| r.ssid.to_ascii_lowercase().contains("guest"))
-        .map(|r| (r.ssid, r.enabled))
+    static ROW: OnceLock<Regex> = OnceLock::new();
+    let row = ROW.get_or_init(|| re(r"new stGuestWifi\(([^)]*)\)"));
+    let guests: Vec<u32> = row
+        .captures_iter(body)
+        .filter_map(|c| js_args(&c[1]).get(1)?.parse().ok())
+        .collect();
+    static WLAN: OnceLock<Regex> = OnceLock::new();
+    let wlan = WLAN.get_or_init(|| re(r"new stWlan\(([^)]*)\)"));
+    let by_number = wlan.captures_iter(body).find_map(|c| {
+        let a = js_args(&c[1]);
+        let index = wlan_index(a.first()?)?;
+        (guests.contains(&index) && !a.get(3)?.is_empty()).then(|| (a[3].clone(), a[2] == "1"))
+    });
+    by_number.or_else(|| {
+        parse_wlan(body)
+            .into_iter()
+            .find(|r| r.ssid.to_ascii_lowercase().contains("guest"))
+            .map(|r| (r.ssid, r.enabled))
+    })
 }
 
 /// Internet WAN is up when a public address is present. Do not search the page
@@ -919,38 +991,31 @@ pub fn parse_dmz_host(body: &str) -> Option<String> {
     a.into_iter().find(|v| valid_ipv4(v))
 }
 
+/// Newest first. The page fills its text box from a script, so the box itself is empty.
 pub fn parse_log_lines(body: &str) -> Vec<String> {
-    let text = if let Some(start) = body.find("<textarea") {
-        let rest = &body[start..];
-        let inner = rest.find('>').map(|i| &rest[i + 1..]).unwrap_or("");
-        inner
-            .split("</textarea>")
-            .next()
-            .unwrap_or("")
-            .replace("\r\n", "\n")
-    } else {
-        body.replace("\r\n", "\n")
+    static BOX: OnceLock<Regex> = OnceLock::new();
+    static DATED: OnceLock<Regex> = OnceLock::new();
+    let script = BOX.get_or_init(|| re(r#"logarea["']\)\.value\s*=\s*'([^']*)'"#));
+    let dated = DATED.get_or_init(|| re(r"^\d{4}-\d{2}-\d{2}\s"));
+    let text = match script.captures(body) {
+        Some(c) => decode_js(&c[1]),
+        None => body
+            .split_once("<textarea")
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .and_then(|(_, rest)| rest.split_once("</textarea>"))
+            .map(|(inner, _)| decode_js(inner))
+            .unwrap_or_default(),
     };
-    text.lines()
+    // The lines before the log name the modem and its serial number.
+    let mut lines: Vec<String> = text
+        .lines()
         .map(str::trim)
-        .filter(|l| l.len() > 8 && !l.starts_with('<') && !l.starts_with("function "))
-        .take(120)
-        .map(decode_js)
-        .collect()
-}
-
-pub fn log_fetch_paths(body: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let Ok(re) = Regex::new(r#"['"]([^'"]*log[^'"]*\.cgi[^'"]*)['"]"#) else {
-        return out;
-    };
-    for cap in re.captures_iter(body) {
-        let path = cap[1].trim_start_matches('.').to_string();
-        if !out.contains(&path) {
-            out.push(path);
-        }
-    }
-    out
+        .filter(|l| dated.is_match(l))
+        .map(Into::into)
+        .collect();
+    lines.reverse();
+    lines.truncate(500);
+    lines
 }
 
 pub fn parse_parental_enabled(body: &str) -> Option<bool> {
@@ -1070,6 +1135,81 @@ mod tests {
     const WAN: &str = include_str!("../fixtures/wanstat.asp");
     const CONNTRACK: &str = include_str!("../fixtures/conntrack.txt");
     const WLANINFO: &str = include_str!("../fixtures/wlaninfo.asp");
+
+    #[test]
+    fn reads_the_log_from_the_script_that_fills_the_box() {
+        let page = r#"<textarea name="logarea" id="logarea"></textarea><script>
+            document.getElementById("logarea").value='Manufacturer\x3aHuawei\x3b\x0d\x0aSerialNumber\x3aABC123\x3b\x0d\x0a\x0d\x0a2026\x2d12\x2d25\x2007\x3a06\x3a27\x20\x5bError\x5d\x20first\x0d\x0a2026\x2d12\x2d25\x2007\x3a06\x3a28\x20\x5bNotice\x5d\x20second\x0d\x0a';
+            var menu = {name: "LAN", url: "html/bbsp/layer3/layer3.asp"};</script>"#;
+        assert_eq!(
+            parse_log_lines(page),
+            [
+                "2026-12-25 07:06:28 [Notice] second",
+                "2026-12-25 07:06:27 [Error] first"
+            ]
+        );
+        assert!(parse_log_lines("<script>{name: \"LAN\", id: \"1:2\"}</script>").is_empty());
+    }
+
+    #[test]
+    fn keeps_both_bands_of_one_network_apart() {
+        let wlan = |n: u32, ssid: &str, channel: u32| {
+            format!(
+                r#"new stWlan("InternetGatewayDevice\x2eLANDevice\x2e1\x2eWLANConfiguration\x2e{n}","1","ath0","{ssid}","11i","None","None","T","P","A","P","B","P","{channel}","R","11ax","VN")"#
+            )
+        };
+        let packet = |n: u32| {
+            format!(
+                r#"new stPacketInfo("InternetGatewayDevice\x2eLANDevice\x2e1\x2eWLANConfiguration\x2e{n}","10","1","20","1")"#
+            )
+        };
+        let page = [
+            wlan(1, "Home", 3),
+            wlan(5, "Home", 40),
+            wlan(4, "Visitors", 3),
+            packet(1),
+            packet(5),
+            packet(4),
+        ]
+        .join(",");
+        let names: Vec<_> = parse_ssid_traffic(&page)
+            .into_iter()
+            .map(|r| r.ssid)
+            .collect();
+        assert_eq!(names, ["Home 2.4 GHz", "Home 5 GHz", "Visitors"]);
+        let first = &parse_ssid_traffic(&page)[0];
+        assert_eq!((first.received, first.sent), (10, 20));
+        assert_eq!(wlan_names(&page)[&5], "Home");
+        assert_eq!(parse_wlan(&page)[0].encryption.as_deref(), Some("WPA2"));
+    }
+
+    #[test]
+    fn finds_the_guest_network_by_its_number() {
+        let page = r#"new stGuestWifi("InternetGatewayDevice.LANDevice.1.X_HW_WLANForGuest.1","4","1","0","0","0","0"),null);
+            new stWlan("InternetGatewayDevice.LANDevice.1.WLANConfiguration.1","ath0","1","Home","1","64","1","11i","None","None","1","104","T","P","A","P"),
+            new stWlan("InternetGatewayDevice.LANDevice.1.WLANConfiguration.4","ath1","1","Visitors","1","64","1","11i","None","None","1","104","T","P","A","P")"#;
+        assert_eq!(parse_guest_ssid(page), Some(("Visitors".into(), true)));
+    }
+
+    #[test]
+    fn a_blocked_device_stays_in_the_list_after_the_modem_forgets_it() {
+        let filter = MacFilter {
+            enabled: true,
+            mode: Some("blacklist".into()),
+            entries: vec![MacFilterEntry {
+                domain: String::new(),
+                mac: "02:00:00:00:00:07".into(),
+                alias: "Old phone".into(),
+            }],
+        };
+        let list = with_blocked(vec![], Some(&filter));
+        assert_eq!(
+            (list.len(), list[0].blocked, list[0].online),
+            (1, true, false)
+        );
+        assert_eq!(list[0].name, "Old phone");
+        assert_eq!(with_blocked(list, Some(&filter)).len(), 1);
+    }
 
     #[test]
     fn parses_redacted_devices() {
@@ -1259,8 +1399,8 @@ mod tests {
         assert!(radios[0].enabled);
         let counters = parse_ssid_traffic(WLANINFO);
         assert_eq!(counters[0].ssid, "Home");
-        assert_eq!(counters[0].sent, 1200);
-        assert_eq!(counters[0].received, 3400);
+        assert_eq!(counters[0].received, 1200);
+        assert_eq!(counters[0].sent, 3400);
         let dhcp = "var MainDhcpInfos = new Array(new MainDhcpInfo('LAN','1','192.0.2.2','192.0.2.254'),null);";
         let pools = parse_dhcp_pools(dhcp);
         assert_eq!(pools[0].ip, "192.0.2.2 – 192.0.2.254");

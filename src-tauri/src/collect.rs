@@ -570,14 +570,8 @@ pub async fn diagnose(state: &AppState) -> DiagnoseReport {
     });
 
     let (reachable, authenticated) = {
-        let snap_router = state.inner.lock().await.router.reachable;
-        let auth = match &state.inner.lock().await.backend {
-            Backend::Mock(m) => m.authenticated,
-            Backend::Huawei(h) => h.lock().await.session.is_some(),
-            Backend::OpenWrt(o) => o.lock().await.token.is_some(),
-            Backend::None => false,
-        };
-        (snap_router, auth)
+        let snap = crate::snapshot(state).await;
+        (snap.router.reachable, snap.authenticated)
     };
     steps.push(DiagnoseStep {
         id: "modem".into(),
